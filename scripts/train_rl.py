@@ -49,6 +49,17 @@ def learning_rate(steps: int, cfg: dict) -> float:
     return cfg["lr_start"] + f * (cfg["lr_end"] - cfg["lr_start"])
 
 
+def saved_steps(path) -> int:
+    """Steps done by the saved run (0 if none); read from the model file, since a STOP within a chunk saves steps
+    the log does not record."""
+    import json
+    import zipfile
+    if not path.exists():
+        return 0
+    with zipfile.ZipFile(path) as z:
+        return int(json.loads(z.read("data"))["num_timesteps"])
+
+
 def save_driver(model, venv, path) -> None:
     """The policy as a driver file (avtest.policy.PureRLModel) recording that no controller acts on it."""
     from avtest.policy import PureRLModel
@@ -91,12 +102,16 @@ def main() -> None:
     log = JsonlLog(out / "train_log.jsonl")
     history = log.read()
     best = max((h["val_all_success"] for h in history if h.get("val_all_success") is not None), default=-1.0)
-    resume_steps = history[-1]["steps"] if history else 0
+    resume_steps = saved_steps(out / "model_last.zip")
 
-    # different scenario streams every session, reproducible from the step count
-    venv = VecMonitor(SubprocVecEnv([env_fn(tuple(cfg["tiers"]), tuple(cfg["tier_weights"]),
-                                            cfg["seed"] + 1000 * i + resume_steps // 1000)
-                                     for i in range(cfg["envs"])], start_method="spawn"))
+    def simulators(steps: int):
+        """The training environments; different scenario streams every session and after every validation,
+        reproducible from the step count."""
+        return VecMonitor(SubprocVecEnv([env_fn(tuple(cfg["tiers"]), tuple(cfg["tier_weights"]),
+                                                cfg["seed"] + 1000 * i + steps // 1000)
+                                         for i in range(cfg["envs"])], start_method="spawn"))
+
+    venv = simulators(resume_steps)
     if (out / "model_last.zip").exists():
         venv = VecNormalize.load(str(out / "vecnormalize_last.pkl"), venv)
         venv.training = True
@@ -144,6 +159,9 @@ def main() -> None:
                 (out / "checkpoints").mkdir(exist_ok=True)
                 checkpoint = out / "checkpoints" / f"{label}.zip"
                 save_driver(model, venv, checkpoint)
+                # the training simulators are closed while validation runs its own (about 350 MB each), then
+                # replaced by fresh ones; PPO starts new episodes on them
+                venv.venv.close()
                 report = progress.checkpoint_report(checkpoint, out, label, workers=cfg["val_workers"],
                                                     panel=cfg["val_panel"], tier=progress.TIER,
                                                     t1_panel=cfg["val_panel"], t3_panel=cfg["val_panel"])
@@ -154,6 +172,8 @@ def main() -> None:
                     best = report["val_all_success"]
                     shutil.copy2(checkpoint, out / "model_best.zip")
                 row["best_val_all_success"] = best
+                venv.venv = simulators(done)
+                model._last_obs = None
             log.append(row)
             progress.chart(log.read(), "steps", "training steps", out / "progress.png", f"{out.name}: pure RL (PPO)")
             val = (f" | val T1 {progress.pct(row['val_t1_success'])} T2 {progress.pct(row['val_success'])} "
