@@ -391,9 +391,72 @@ def end_to_end_metrics(model: EndToEndModel, obs: np.ndarray, act: np.ndarray, f
             "false_hard_brakes": float(np.mean(pedal[~hard] <= -0.5)) if (~hard).any() else None}
 
 
+PURE_RL_ENTRY = "pure_rl_meta.json"
+
+
+class PureRLModel:
+    """A driver trained by pure reinforcement learning (avtest.pure_rl, scripts.train_rl): a Stable-Baselines3 PPO
+    policy on the 813 sensor values and their change over 0.2 s, whose (steering, throttle/brake) go to the
+    simulator unchanged. The file is the PPO zip plus PURE_RL_ENTRY: the input dimension and the observation
+    normalisation (VecNormalize's running mean and variance) the policy was trained with, applied here the same way.
+    ``predict`` keeps the episode's frame history: call ``reset`` at the start of every episode."""
+
+    end_to_end = True
+
+    def __init__(self, ppo, obs_dim: int, mean, var, clip: float, eps: float):
+        import gymnasium as gym
+        self.ppo, self.obs_dim = ppo, int(obs_dim)
+        self.mean, self.var = np.asarray(mean, dtype=np.float64), np.asarray(var, dtype=np.float64)
+        self.clip, self.eps = float(clip), float(eps)
+        self.observation_space = gym.spaces.Box(0.0, 1.0, (self.obs_dim,), np.float32)
+        self.history = FrameHistory()
+        self.last_intent = 0                    # no lane-intent output; shown as "keep" by scripts.watch_driver
+
+    def reset(self) -> None:
+        self.history.reset()
+
+    def normalise(self, features) -> np.ndarray:
+        x = (np.asarray(features, dtype=np.float64) - self.mean) / np.sqrt(self.var + self.eps)
+        return np.clip(x, -self.clip, self.clip).astype(np.float32)
+
+    def act_features(self, features) -> np.ndarray:
+        action, _ = self.ppo.predict(self.normalise(features), deterministic=True)
+        return np.clip(np.asarray(action, dtype=np.float32).reshape(2), -1.0, 1.0)
+
+    def predict(self, obs, deterministic: bool = True):
+        return self.act_features(self.history(obs)), None
+
+    @staticmethod
+    def save(ppo, obs_rms, clip: float, eps: float, obs_dim: int, path) -> None:
+        """Write the PPO policy and the normalisation (``obs_rms``: VecNormalize.obs_rms) as one driver file."""
+        ppo.save(path)
+        meta = {"obs_dim": int(obs_dim), "history_steps": HISTORY_STEPS, "clip": float(clip), "eps": float(eps),
+                "mean": np.asarray(obs_rms.mean, dtype=float).tolist(),
+                "var": np.asarray(obs_rms.var, dtype=float).tolist()}
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr(PURE_RL_ENTRY, json.dumps(meta))
+
+    @classmethod
+    def load(cls, path) -> "PureRLModel":
+        from stable_baselines3 import PPO
+        with zipfile.ZipFile(path) as archive:
+            meta = json.loads(archive.read(PURE_RL_ENTRY))
+        if meta["history_steps"] != HISTORY_STEPS:
+            raise ValueError(f"{path} was trained with a {meta['history_steps']}-step history")
+        return cls(PPO.load(str(path), device="cpu"), meta["obs_dim"], meta["mean"], meta["var"], meta["clip"],
+                   meta["eps"])
+
+
+def is_pure_rl_model(path) -> bool:
+    with zipfile.ZipFile(path) as archive:
+        return PURE_RL_ENTRY in archive.namelist()
+
+
 def load_policy(path):
-    """A driver's policy: EndToEndModel (from d14), TacticalModel (d8-d13) or the Stable-Baselines3 PPO model
-    (d1-d7)."""
+    """A driver's policy: PureRLModel (pure RL, from 2026-11-11), EndToEndModel (from d14), TacticalModel (d8-d13)
+    or the Stable-Baselines3 PPO model (d1-d7)."""
+    if is_pure_rl_model(path):
+        return PureRLModel.load(path)
     if is_end_to_end_model(path):
         return EndToEndModel.load(path)
     if is_tactical_model(path):
