@@ -1946,3 +1946,24 @@ Changed:
   - d17 was trained by imitation (DAgger) of a rule-based teacher, which is supervised learning, not reinforcement learning.
   - PPO was used before only on top of imitated drivers: d1–d2 got better at first and then worse; r1–r2 did not improve.
   - MetaDrive's bundled PPO expert, trained by MetaDrive's authors with pure RL, completed 52% of 48 random T2 scenes in the reference calibration (2026-10-31).
+
+## 2026-11-11 — pure-RL pipeline built; run rl1 started
+
+**Pipeline** (commit 54a6a4f; 84 tests pass):
+- `avtest/pure_rl.py`: `PureRLEnv`.
+  - Inputs: the 813 values d17 sees, plus their change over 0.2 s (1,626).
+  - Actions: steering and throttle/brake go straight to the car, clipped to [-1, 1], with no controller in between.
+  - Scenes: every episode is a training-split scene of T1, T2 or T3 (equal shares), made easier by a difficulty curriculum. Traffic density and event intensity are scaled down; events start farther ahead and slower.
+- `avtest/policy.py`: `PureRLModel`, a driver file holding the PPO policy and its observation normalisation. `SUTDriver` accepts it as an end-to-end driver and refuses it with a controller.
+- `scripts/train_rl.py`:
+  - PPO from random weights; 6 simulators; 3×512 networks for policy and value; observations and rewards normalised.
+  - Difficulty 0.3 → 1 over the first 20M steps; learning rate 3e-4 → 3e-5 over 100M steps.
+  - 1M-step chunks, resumable.
+  - Validation every 2M steps, exactly as for d17 (the same 200-scene panel as T1, T2 and T3). `model_best.zip` keeps the best mean of the three tiers.
+  - Settings: `runs/driver/rl1/config.json`.
+
+**rl1:**
+- **First session:** started 21:44. It ran alongside a pipeline check while the author's game used 3.8 GB, leaving 0.5 GB of RAM free. Stopped with STOP at 21:58, saved at 25,200 steps.
+- **Fix** (commit 66f50fe): the training simulators (about 400 MB each) are closed while validation runs its own, then recreated. The resume step count is read from the saved model, because a STOP within a chunk is not in the log.
+- **Check of the fix:** 23:10–23:15. It trained, validated, closed and recreated the simulators, then resumed, through 1,536 steps with no error. All training episodes ended "stuck" at a return of about −30, as expected from random weights. An earlier attempt of the check had been cut off by its own 15-minute time limit, not by an error.
+- **Second session:** started 23:16 from 25,200 steps (`--hours 200`). No results yet. The first progress line comes at about 1M steps.
