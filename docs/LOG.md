@@ -1934,3 +1934,15 @@ Changed:
 - `scripts/report.py`: the note on interval stability no longer says "3 seeds".
 - `docs/DESIGN.md` (budgets, with the original plan and the reason for the revision; statistics), `docs/RUNBOOK.md` (step 3, with the measured times) and `README.md` (pipeline line 4).
 - `tests/test_search.py`: 6 pass.
+
+## 2026-11-11 — new deadline; the author's decision to train a pure-RL driver
+
+**Deadline (author):** the project runs until **21 December 2026**, not the end of November.
+
+**Decision (author, 2026-11-11):** dedicate all available time to training a driver by **pure reinforcement learning**: from random weights, by trial and error, with no imitation and no teacher.
+- **Role:** the RL driver **replaces d17 as the SUT if it passes qualification**. That will be a new attempt (attempt 4) on new panels, with the same gate and the same tier rule (T3 → T2 → T1, first pass frozen). If it does not pass, d17 (qualified on T1, attempt 3) remains the SUT.
+- **Order:** RL training first, and the adversary study near the end, on whichever driver is then the SUT. The study needs about 1–2 days of compute (40 runs, 12–20 h) plus RQ4 and the report, so RL training must stop early enough for qualification, the study and the write-up before 21 December.
+- **Context:**
+  - d17 was trained by imitation (DAgger) of a rule-based teacher, which is supervised learning, not reinforcement learning.
+  - PPO was used before only on top of imitated drivers: d1–d2 got better at first and then worse; r1–r2 did not improve.
+  - MetaDrive's bundled PPO expert, trained by MetaDrive's authors with pure RL, completed 52% of 48 random T2 scenes in the reference calibration (2026-10-31).
