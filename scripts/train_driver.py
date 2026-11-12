@@ -65,11 +65,14 @@ def make_monitor(out):
         def __init__(self):
             super().__init__()
             self.outcomes, self.returns, self.lengths, self.stopped = Counter(), [], [], False
+            self.completion = []
 
         def _on_step(self) -> bool:
             for info, done in zip(self.locals["infos"], self.locals["dones"]):
                 if done:
                     self.outcomes[info.get("outcome") or "unknown"] += 1
+                    if info.get("route_completion") is not None:
+                        self.completion.append(float(info["route_completion"]))
                     if "episode" in info:
                         self.returns.append(info["episode"]["r"])
                         self.lengths.append(info["episode"]["l"])
@@ -83,7 +86,8 @@ def make_monitor(out):
             return {"train_episodes": n, "train_outcomes": dict(self.outcomes),
                     "train_success": self.outcomes["success"] / n if n else None,
                     "train_mean_return": float(np.mean(self.returns)) if self.returns else None,
-                    "train_mean_length": float(np.mean(self.lengths)) if self.lengths else None}
+                    "train_mean_length": float(np.mean(self.lengths)) if self.lengths else None,
+                    "train_mean_route_completion": float(np.mean(self.completion)) if self.completion else None}
 
     return Monitor()
 
