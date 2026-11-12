@@ -2041,3 +2041,53 @@ rl2 runs on after chunk 3 (no restart). The criteria are judged from those rows 
 **rl2:**
 - Started 14:26 from random weights: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl2 --hours 200`, in a terminal tab.
 - About 37 min per 1M-step chunk at rl1's speed, so chunk 3 should be logged after about 2 h.
+
+## 2026-11-12 — rl2 pilot: C1 fails; rl2 stopped; diagnosis
+
+**Verdict**, from rl2's training-log rows (chunk 3 logged at 16:34; chunks took 38, 37 and 53 min including the 2M validation):
+
+| | Criterion | Chunks 1 → 2 → 3 | Result |
+|---|---|---|---|
+| C1 | stuck ≤ 30% in chunk 3 | 56% → 49% → **43%** (1,280 of 2,990) | **fails** |
+| C2 | route completion rises, ≥ 15% in chunk 3 | 30% → 40% → 40% | passes |
+| C3 | collisions ≤ 20% in chunk 3 | 6% → 12% → 16% (488 of 2,990) | passes |
+
+- Training success: 10% → 18% → 15%. Validation at 2M steps: T1 8%, T2 8%, T3 2%.
+- Off-road (not in C3): 24% of chunk 3's episodes.
+
+**Stopped** (author, "Stop and diagnose"): STOP at 16:59; rl2 saved at 3,419,616 steps. Its files are kept in `runs/driver/rl2`.
+
+**Diagnosis.** rl2's last policy (3.42M steps) was replayed with actions sampled as in training, on 120 training scenes: three scene seeds, 40 episodes each, at the curriculum difficulty of that moment (0.38). d17 drove the same 120 scenes. A rerun reproduced every rl2 outcome and episode length.
+
+| | Success | Stuck | Off-road | Collision | Timeout |
+|---|---|---|---|---|---|
+| rl2 | 23 (19%) | 48 (40%) | 33 (28%) | 14 (12%) | 2 |
+| d17 | 118 (98%) | 0 | 0 | 2 | 0 |
+
+- rl2's 40% stuck matches its training log (43%). d17 completes 46 of rl2's 48 stuck scenes, so these scenes are solvable.
+- rl2 stops by braking: throttle is below −0.1 in 84% of the last 10 s. It reaches a median 31 km/h and stops a median 20 s into the episode.
+- Stuck by event: obstacle 28 of 49 episodes, cut-in 11 of 27, lead brake 9 of 44.
+- Where rl2 stops, measured along the route to the event object (the warning triangle for an obstacle):
+
+| Situation when stuck | Episodes |
+|---|---|
+| Behind the event object in its own lane, within 25 m (needs a lane change) | 5 |
+| Event object within 25 m, in another lane | 11 |
+| Event object more than 25 m ahead (obstacle 35–113 m; event vehicle 28–185 m, moving away or holding) | 28 |
+| Never moved | 2 |
+| Event vehicle already gone | 2 |
+
+- **In 43 of 48 stuck episodes, nothing blocked rl2's lane within 25 m.** rl2 stops once an event object is in view, whether or not it is in the way.
+- **Side effect of the scenario design:** the event vehicle escorts the ego at the ego's speed until the trigger, then takes the ego's speed plus −4 to +2 m/s. A slow ego therefore gets a slow event vehicle: 1.7–11 km/h in the stuck cut-in and lead-brake episodes. A lead vehicle stays stopped when the ego is slower than the relative speed. This is intended, since every driver meets the same geometry relative to itself; d17, at 60 km/h, never sees it.
+
+**Why it is not the reward, unlike rl1.** At the moment rl2 stops, the reward favours driving on:
+- Driving on at 30 km/h earns about 0.8 point per step, about 25 points in 3 s, more than a crash costs (−10).
+- A stop costs −30 after 10 s, which is −11 discounted.
+
+So stopping for an object in another lane, or 50 m away, is never the reward's optimum. It is a behaviour the policy learned and had not unlearned by 3.4M steps.
+
+A likely explanation, **not measured**: rl2 crashes or leaves the road in most episodes in which it reaches an event object (28% off-road, 12% collision in the replays). States near event objects therefore have low value under its own policy, and staying away from them by braking gets reinforced.
+
+Stuck was falling, but the action noise is shrinking (std 0.43 → 0.38 → 0.33), so less and less exploration is left to unlearn it. The criterion is not moved, and rl2 is not resumed under a new one.
+
+Probe scripts are in the session scratchpad (`probe_rl2.py`, `analyse_probe.py`); they are not part of the repository.
