@@ -1967,3 +1967,31 @@ Changed:
 - **Fix** (commit 66f50fe): the training simulators (about 400 MB each) are closed while validation runs its own, then recreated. The resume step count is read from the saved model, because a STOP within a chunk is not in the log.
 - **Check of the fix:** 23:10–23:15. It trained, validated, closed and recreated the simulators, then resumed, through 1,536 steps with no error. All training episodes ended "stuck" at a return of about −30, as expected from random weights. An earlier attempt of the check had been cut off by its own 15-minute time limit, not by an error.
 - **Second session:** started 23:16 from 25,200 steps (`--hours 200`). No results yet. The first progress line comes at about 1M steps.
+
+## 2026-11-12 — rl1 at 13M steps: stuck in a local optimum (brake and wait)
+
+**State at 08:08:**
+- 13,044,336 steps at about 450 steps/s, difficulty 0.72.
+- Six validations (2M … 12M steps): all 0% on T1, T2 and T3.
+- Training: success 0–0.1%, mean return −29.3 in every chunk, about 85% of episodes stuck.
+- Policy std fell from 0.52 to 0.36.
+
+**What the policy does:** replay of the 12M checkpoint on 10 training-like scenes.
+- In most episodes it brakes fully from the start, so the car never moves and is stuck at exactly 10 s.
+- Steering sits near full lock, which does not matter while the car stands still.
+- In one episode it crept at about 2.5 km/h until the 150-s timeout.
+
+**Cause, measured:** 12 training scenes (T1–T3, difficulty 0.69); discounted return with γ = 0.99, as PPO maximises it.
+
+| Driver | Outcome | Discounted return |
+|---|---|---|
+| Brake and wait | stuck at 10 s | −11.1 |
+| Beginner: throttle 0.3, random steering held 1 s | off-road after 8 s | −13.5 |
+| Beginner: full throttle | off-road after 3.6 s | −20.6 |
+| d17 | 12/12 success | +5.5 |
+
+- The objective's best behaviour is right: d17 scores highest.
+- From a beginner's position, though, every step towards driving lowers the return. A −30 penalty 10 s away costs less than one 4–8 s away, and progress (0.05 per metre) is too small to make up for it.
+- Undiscounted totals rank the behaviours correctly; the discounted return does not, for a beginner.
+- The reward was designed on 2026-11-01 for fine-tuning drivers that already drive (stopping "drive fast and crash"), not for learning from nothing.
+- rl1 will not leave this optimum on its own: flat for 13M steps, with exploration shrinking.
