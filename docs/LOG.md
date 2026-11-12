@@ -1995,3 +1995,49 @@ Changed:
 - Undiscounted totals rank the behaviours correctly; the discounted return does not, for a beginner.
 - The reward was designed on 2026-11-01 for fine-tuning drivers that already drive (stopping "drive fast and crash"), not for learning from nothing.
 - rl1 will not leave this optimum on its own: flat for 13M steps, with exploration shrinking.
+
+## 2026-11-12 — rl1 stopped; new reward; rl2 with declared pilot criteria
+
+**Decision (author, "Yes, stop and fix"):** stop rl1 and train rl2 with a reward a beginner can climb.
+
+**rl1, final:**
+- Stopped at 14:12 with STOP. It saved at 22,057,584 steps after finishing its 22M validation.
+- All 11 validations (2M … 22M steps) were 0% on T1, T2 and T3. The training return stayed at −29.2 to −29.4 throughout, with difficulty reaching 1.0 at 20M.
+- Files kept in `runs/driver/rl1`; `--reward rl1` reproduces it.
+
+**New reward `progress`** (`avtest/pure_rl.py`, commit f1e1013):
+
+| Component | Value |
+|---|---|
+| Progress | 1 point per metre along the route, scaled by lane centring, counted up to 60 km/h |
+| Collision or off-road | −10 |
+| Stuck or timeout | −30 |
+| Arriving | +20 |
+
+`tests/test_pure_rl_reward.py` checks the ranking, from the curriculum's starting difficulty (0.3), on 6 training scenes. Measured, discounted with γ = 0.99:
+
+| Reward | Brake | Slow beginner | Fast beginner | Creep (3 km/h) | Reckless (d17 steering, full throttle) | d17 |
+|---|---|---|---|---|---|---|
+| rl1 | −11.1 | −15.6 | −21.8 | +0.3 | −9.1 | +5.3 |
+| progress, −30 for every failure | −11.5 | −9.1 | −16.8 | — | — | +71.8 |
+| progress, −10 collision/off-road (adopted) | −11.5 | +1.6 | −2.0 | +5.6 | +44.0 | +71.8 |
+
+- With −30 for every failure, the fast beginner still lost to braking. With the adopted reward, braking is the worst behaviour and d17 the best.
+- Totals: d17 +326 > reckless +74 > brake −31.
+- **Risk:** d1 (1 point per metre, −10 per crash, no speed cap) learned to drive fast and crash. Here progress stops paying above 60 km/h, and careful driving beats full throttle in the test. Collisions are a pilot criterion.
+- Everything else is as in rl1: PPO, networks, curriculum 0.3 → 1 over 20M, learning rate, validation every 2M on the same panel.
+- `scripts/train_rl.py --check` passed. 85 tests pass.
+
+**Pilot criteria, declared before rl2 starts.** They are evaluated on rl2's own training-log rows for chunks 1–3, about 1M, 2M and 3M steps. All must pass; if any fails, the run is stopped and diagnosed, and the criteria are not rewritten.
+
+| | Criterion | rl1 for comparison |
+|---|---|---|
+| C1, the trap is gone | stuck ≤ 30% of training episodes in chunk 3 | 84–85% |
+| C2, it learns to drive | mean training route completion rises from chunk 1 to chunk 3 and is ≥ 15% in chunk 3 | about 2–4% in replays |
+| C3, not "fast and crash" | collisions ≤ 20% of training episodes in chunk 3 | |
+
+rl2 runs on after chunk 3 (no restart). The criteria are judged from those rows when the author next checks.
+
+**rl2:**
+- Command: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl2 --hours 200`, in a terminal tab.
+- About 37 min per 1M-step chunk at rl1's speed, so chunk 3 should be logged after about 2 h.
