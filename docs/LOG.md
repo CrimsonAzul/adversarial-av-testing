@@ -2039,5 +2039,5 @@ Changed:
 rl2 runs on after chunk 3 (no restart). The criteria are judged from those rows when the author next checks.
 
 **rl2:**
-- Command: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl2 --hours 200`, in a terminal tab.
+- Started 14:26 from random weights: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl2 --hours 200`, in a terminal tab.
 - About 37 min per 1M-step chunk at rl1's speed, so chunk 3 should be logged after about 2 h.
