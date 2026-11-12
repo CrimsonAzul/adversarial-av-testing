@@ -2142,3 +2142,7 @@ Probe scripts are in the session scratchpad (`probe_rl2.py`, `analyse_probe.py`)
 | C4 | off-road ≤ 30% of training episodes in chunk 3 | 24% |
 
 rl3 runs on after chunk 3 and is judged when the author next checks.
+
+**rl3:**
+- Started 17:28 from random weights: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl3 --hours 200`, in a terminal tab. `config.json` records `"reward": "progress_stall"`.
+- Chunks took 37–53 min in rl2, so chunk 3 should be logged about 2–2.5 h after the start.
