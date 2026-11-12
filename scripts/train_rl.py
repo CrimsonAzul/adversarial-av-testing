@@ -5,9 +5,11 @@ author's decision, LOG.md 2026-11-11). Resumable sessions; the same command cont
     .venv\\Scripts\\python.exe -m scripts.train_rl --name rl1 --check        # few-minute pipeline check
 
 The policy sees what d17 sees (813 sensor values with the lane model, plus their change over 0.2 s) and drives
-MetaDrive directly. The reward is avtest.pure_rl's "progress" reward: 1 point per metre along the route, counted up to
-60 km/h, +20 for arriving, -30 for any failure (rl1 used the evaluation reward, which made braking until "stuck" the
-best a beginner could do; LOG.md, 2026-11-12; --reward rl1 reproduces it). Every episode is a training scene of
+MetaDrive directly. The reward is avtest.pure_rl's "progress_stall" reward: 1 point per metre along the route, counted
+up to 60 km/h, -10 for a collision or leaving the road, -0.3 per step of standing still with nothing in the path
+within 25 m, +20 for arriving, -30 for stuck or timeout. rl1 used the evaluation reward, which made braking until
+"stuck" the best a beginner could do; rl2 used "progress" (no standstill cost) and learned to stop once an event
+object came into view (LOG.md, 2026-11-12); --reward reproduces either. Every episode is a training scene of
 T1, T2 or T3 (equal shares), made easier at the start: the
 difficulty (traffic density, event intensity, event distance and speed) ramps from 0.3 to 1 over the first
 ``curriculum_steps``. Observations and rewards are normalised with running statistics (VecNormalize); the
@@ -36,7 +38,7 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "lr_decay_steps": 100_000_000, "n_steps": 1024, "batch_size": 1024, "n_epochs": 5, "gamma": 0.99,
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
-            "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress"}
+            "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_stall"}
 LEGACY = {"reward": "rl1"}      # settings of runs whose config.json predates the key (rl1)
 PPO_KEYS = ("n_steps", "batch_size", "n_epochs", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
             "max_grad_norm", "target_kl")
@@ -80,8 +82,8 @@ def main() -> None:
     p.add_argument("--envs", type=int, default=DEFAULTS["envs"])
     p.add_argument("--check", action="store_true", help="tiny run through every step (2 chunks), then exits")
     p.add_argument("--until", type=int, default=None, help="stop once this many steps are done (default: no limit)")
-    p.add_argument("--reward", choices=("progress", "rl1"), default=DEFAULTS["reward"],
-                   help="training reward (avtest.pure_rl); rl1's reward is kept only to reproduce rl1")
+    p.add_argument("--reward", choices=("progress_stall", "progress", "rl1"), default=DEFAULTS["reward"],
+                   help="training reward (avtest.pure_rl); progress and rl1 are kept to reproduce rl2 and rl1")
     args = p.parse_args()
 
     from stable_baselines3 import PPO

@@ -3,13 +3,17 @@ beginner's position (LOG.md, 2026-11-12). rl1's reward failed this: braking unti
 beginner who drove (-13.5 and -20.6), and rl1 learned to brake. On these 6 scenes (2026-11-12), discounted:
 rl1's reward     brake -11.1, beginners -15.6 / -21.8, creep +0.3, reckless -9.1, d17 +5.3 (the trap);
 progress, -30    brake -11.5, beginners  -9.1 / -16.8 (the fast beginner still lost to braking);
-progress, -10    brake -11.5, beginners  +1.6 /  -2.0, creep +5.6, reckless +44.0, d17 +71.8 (adopted).
+progress, -10    brake -11.5, beginners  +1.6 /  -2.0, creep +5.6, reckless +44.0, d17 +71.8 (rl2).
+rl2 then learned to stop once an event object came into view (LOG.md, 2026-11-12); the "shy" driver does that, and
+progress_stall (rl3) makes each step of a stop with a clear path cost (test_standing_still_costs_only_...).
 Own module: one MetaDrive engine at a time."""
 import numpy as np
 import torch  # noqa: F401  (before MetaDrive)
 
+from avtest import scenario as sc, seeds
 from avtest.drivers import SUTDriver
-from avtest.pure_rl import PureRLEnv
+from avtest.pure_rl import STALL_COST, STALL_KMH, PureRLEnv
+from avtest.tactical import TacticalController
 
 GAMMA = 0.99
 
@@ -30,14 +34,33 @@ class Beginner:
         return np.array([self.steer, self.throttle], np.float32)
 
 
+def event_gap(env) -> float:
+    """Metres along the route from the ego to the event object (an obstacle's warning triangle, else the event
+    vehicle), in any lane; inf when there is none."""
+    em = env.engine.managers["event_manager"]
+    if em.npc is None or em.ego_path is None:
+        return float("inf")
+    target = em.s - 8.0 if em.values["event"] == "obstacle" else em.s
+    return float(target - em.ego_path.project(env.agent.position))
+
+
 class D17Steering:
     """d17's steering with another speed policy: "creep" holds 3 km/h (avoids "stuck", runs into the timeout);
-    "reckless" keeps full throttle (ignores traffic and events)."""
+    "reckless" keeps full throttle (ignores traffic and events); "blind" holds 30 km/h (rl2's typical top speed) and
+    ignores events; "shy" is "blind" until the event object, in any lane, is within 50 m along the route, then
+    brakes and stays stopped (rl2's stuck behaviour)."""
     def __init__(self, d17, mode): self.d17, self.mode = d17, mode
-    def start(self, env): self.d17.start(env)
+    def start(self, env): self.d17.start(env); self.stopped = False
     def act(self, env, obs):
         a = np.array(self.d17.act(env, obs), np.float32)
-        a[1] = 1.0 if self.mode == "reckless" else (0.3 if env.agent.speed_km_h < 3.0 else -0.2)
+        speed = env.agent.speed_km_h
+        if self.mode == "reckless":
+            a[1] = 1.0
+        elif self.mode == "creep":
+            a[1] = 0.3 if speed < 3.0 else -0.2
+        else:
+            self.stopped = self.stopped or (self.mode == "shy" and event_gap(env) < 50.0)
+            a[1] = -1.0 if self.stopped else float(np.clip(0.1 * (30.0 - speed), -1.0, 1.0))
         return a
 
 
@@ -48,7 +71,8 @@ def returns(reward: str, scenes: int = 6, difficulty: float = 0.3) -> dict:
     env.set_difficulty(difficulty)
     d17 = SUTDriver("models/sut.zip")
     drivers = {"brake": Brake(), "beginner_slow": Beginner(0.3), "beginner_fast": Beginner(1.0),
-               "creep": D17Steering(d17, "creep"), "reckless": D17Steering(d17, "reckless"), "d17": d17}
+               "creep": D17Steering(d17, "creep"), "shy": D17Steering(d17, "shy"),
+               "blind": D17Steering(d17, "blind"), "reckless": D17Steering(d17, "reckless"), "d17": d17}
     out = {}
     try:
         for name, driver in drivers.items():
@@ -73,14 +97,66 @@ def returns(reward: str, scenes: int = 6, difficulty: float = 0.3) -> dict:
     return out
 
 
-def test_progress_reward_makes_driving_pay_for_a_beginner_and_keeps_careful_driving_best():
-    r = returns("progress")
+def test_progress_stall_reward_makes_driving_pay_for_a_beginner_and_keeps_careful_driving_best():
+    r = returns("progress_stall")
     disc = {k: v[0] for k, v in r.items()}
     total = {k: v[1] for k, v in r.items()}
     # a beginner gains by driving rather than braking (rl1's reward: the opposite)
     assert disc["beginner_slow"] > disc["brake"] and disc["beginner_fast"] > disc["brake"], r
+    # stopping for an event object that is not in the way is worse than driving on (rl2's stuck behaviour)
+    assert disc["shy"] < disc["blind"], r
     # careful, complete driving is still the best behaviour, discounted and in total
     assert all(disc["d17"] > v for k, v in disc.items() if k != "d17"), r
     assert all(total["d17"] > v for k, v in total.items() if k != "d17"), r
     # careful > reckless > frozen in total reward (LOG.md, 2026-11-01)
     assert total["d17"] > total["reckless"] > total["brake"], r
+
+
+def obstacle_ahead_scene() -> sc.Scenario:
+    """T1, three straight blocks, two lanes, no traffic; a broken-down car in the ego's lane, its warning
+    triangle about 56 m ahead of the ego's start."""
+    names = [p.name for p in sc.PARAMS]
+    theta = np.full(len(names), 0.5)
+    for name, x in {"block_1": 0.25, "block_2": 0.25, "block_3": 0.25, "lane_num": 0.25, "traffic_density": 0.0,
+                    "event": 0.75, "event_lane": 0.1, "event_ahead": 0.2}.items():
+        theta[names.index(name)] = x
+    scene = sc.decode(theta, seeds.draw(np.random.default_rng(0), "train"), "T1")
+    assert scene.values["map"] == "SSS" and scene.values["event"] == "obstacle"
+    assert scene.values["event_lane"] == "same" and scene.values["traffic_density"] == 0.0
+    return scene
+
+
+def drive(env, scene, throttle) -> tuple[list, list, str]:
+    """(rewards, speeds in km/h, outcome) of one episode on ``scene``, steering straight, throttle(vehicle)."""
+    env.env.load(scene)
+    env.env.reset()
+    env.history.reset()
+    rewards, speeds = [], []
+    while True:
+        _, r, term, trunc, info = env.step(np.array([0.0, throttle(env.env.agent)], np.float32))
+        rewards.append(r)
+        speeds.append(env.env.agent.speed_km_h)
+        if term or trunc:
+            return rewards, speeds, info["outcome"]
+
+
+def test_standing_still_costs_only_when_the_path_is_clear():
+    """Braking from the start, with the obstacle far ahead, costs STALL_COST every step; driving up to it and
+    waiting behind it costs nothing while waiting. Both end "stuck" (-30)."""
+    env = PureRLEnv(reward="progress_stall")
+    scene = obstacle_ahead_scene()
+    try:
+        rewards, speeds, outcome = drive(env, scene, lambda ego: -1.0)
+        assert outcome == "stuck"
+        assert np.allclose(rewards[:-1], -STALL_COST, atol=0.02), rewards[:5]          # the car settles at spawn
+        assert rewards[-1] == -30.0
+
+        waiter = lambda ego: -1.0 if TacticalController.time_to_collision(ego, 40.0)[1] < 12.0 else 0.3
+        rewards, speeds, outcome = drive(env, scene, waiter)
+        assert outcome == "stuck" and max(speeds) > 15.0
+        moved = int(np.argmax(np.array(speeds) > 5.0))
+        waiting = [r for r, v in zip(rewards[moved:-1], speeds[moved:-1]) if v < STALL_KMH]
+        assert len(waiting) > 50 and all(r > -STALL_COST / 2 for r in waiting), waiting[:5]      # no stall cost
+        assert rewards[-1] == -30.0
+    finally:
+        env.close()

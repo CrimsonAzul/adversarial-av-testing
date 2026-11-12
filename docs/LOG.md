@@ -2091,3 +2091,54 @@ A likely explanation, **not measured**: rl2 crashes or leaves the road in most e
 Stuck was falling, but the action noise is shrinking (std 0.43 → 0.38 → 0.33), so less and less exploration is left to unlearn it. The criterion is not moved, and rl2 is not resumed under a new one.
 
 Probe scripts are in the session scratchpad (`probe_rl2.py`, `analyse_probe.py`); they are not part of the repository.
+
+## 2026-11-12 — rl3: a cost for standing still on a clear path; declared pilot criteria
+
+**Decision (author, "Yes, build rl3"):** one change from rl2, aimed at its largest stuck class (stops with nothing in the way).
+
+**Reward `progress_stall`** (`avtest/pure_rl.py`): rl2's `progress` reward plus a standstill cost.
+- **The cost:** 0.3 per step while the ego is below 2 km/h and nothing is in its path within 25 m along its route.
+- **Why 0.3:** it is the stuck penalty (30) spread over the stuck window (100 steps), paid as the stop lasts instead of after it. It was not tuned.
+- **What counts as "in the path":** the emergency-braking layer's tested route-based check (`TacticalController.time_to_collision`). An object counts if it overlaps the ego's footprint along the route; on a curve, an object in the lane ahead counts and one in the next lane does not.
+- **Waiting is unchanged:** waiting behind something in the path costs nothing extra (still −30 when stuck), so ramming gains nothing over rl2's reward.
+- rl2's `progress` and rl1's reward stay selectable with `--reward`.
+
+**Measured ranking** (`tests/test_pure_rl_reward.py`): 6 training scenes at difficulty 0.3, discounted with γ = 0.99, total in brackets. Two drivers are new:
+- **shy:** d17's steering at 30 km/h; once the event object is within 50 m along the route, in any lane, it brakes and stays stopped. This is rl2's stuck behaviour.
+- **blind:** the same, but it never stops for events.
+
+| Driver | `progress` (rl2) | `progress_stall` (rl3) |
+|---|---|---|
+| Brake | −11.4 (−31) | −29.9 (−59) |
+| Slow beginner | +1.6 | −0.2 |
+| Fast beginner | −2.0 | −2.3 |
+| Creep (3 km/h) | +5.6 (+59) | −6.0 (−91) |
+| **Shy** | **−2.1** (−15) | **−18.2** (−44) |
+| **Blind** | +61.7 (+277) | +61.2 (+276) |
+| Reckless | +44.0 (+74) | +43.5 (+73) |
+| d17 | +71.8 (+327) | +71.2 (+326) |
+
+- **This confirms the diagnosis:** under rl2's reward, shy already scored far below blind (−2.1 against +61.7). Stopping for an event object was never the reward's optimum; rl2 learned it anyway.
+- **What the new reward changes:** shy falls below both beginners, so a stop on a clear path is now worse than driving badly. Every driver that moves keeps its score within 0.6.
+- **Creep:** it pays the cost whenever its 3 km/h hold dips below 2 km/h.
+- **The test now asserts** the earlier rankings under `progress_stall`, plus shy < blind.
+- **A new test** checks the cost itself on a straight road with an obstacle in the ego's lane:
+  - braking from the start, with the triangle about 56 m away, costs 0.3 every step;
+  - driving up and waiting behind the triangle costs nothing while waiting.
+- **Everything else is as in rl2:** PPO, networks, curriculum, learning rate, validation.
+- **Checks:** `scripts/train_rl.py --name rl3 --check` passed; a stuck episode returns about −60 (standstill cost plus stuck penalty). 86 tests pass.
+
+**Pilot criteria for rl3, declared before it starts.**
+- **When:** judged on rl3's own training-log rows for chunks 1–3 (about 1M, 2M and 3M steps).
+- **Rule:** all must pass. If any fails, the run is stopped and diagnosed, and the criteria are not rewritten.
+- **C1–C3:** rl2's, unchanged.
+- **C4 (new):** covers the new reward's risk of leaving the road rather than stopping.
+
+| | Criterion | rl2, chunk 3 |
+|---|---|---|
+| C1 | stuck ≤ 30% of training episodes in chunk 3 | 43% |
+| C2 | mean training route completion rises from chunk 1 to chunk 3 and is ≥ 15% in chunk 3 | 30% → 40% |
+| C3 | collisions ≤ 20% of training episodes in chunk 3 | 16% |
+| C4 | off-road ≤ 30% of training episodes in chunk 3 | 24% |
+
+rl3 runs on after chunk 3 and is judged when the author next checks.
