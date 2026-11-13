@@ -2,9 +2,18 @@
 weights, by trial and error, with no teacher and no imitation.
 
 The network sees what d17 sees, the 813 sensor values with the lane model and their change over the last 0.2 s
-(avtest.policy.FrameHistory), and its two outputs, steering and throttle/brake, go to MetaDrive unchanged.
+(avtest.policy.FrameHistory), and its two outputs, steering and throttle/brake, go to MetaDrive unchanged; from
+rl4 the steering moves at most ``steer_rate`` per step (avtest.policy.slew), in training and in the driver file.
 
 Rewards (``reward``); all give +20 for arriving and -30 for being stuck or timing out:
+- ``"progress_pass"`` (from rl4): ``"progress_stall"`` plus a hint for passing a blocked lane. While a stopped
+  vehicle or object blocks the ego's lane within 60 m along the route and a neighbouring lane is free
+  (``free_lane``), every metre moved sideways towards that lane pays 3 points (PASS_POINTS_PER_M) and every metre
+  moved back costs 3, so dithering earns nothing and a completed change earns about 5. rl2 and rl3 never passed an
+  obstacle: 0 of 49 obstacle scenes each, with and without action noise (LOG.md, 2026-11-12). A lane change is a
+  few seconds of consistent steering through a stretch where the lane-centring factor pays nothing, which random
+  exploration did not find. With this reward a timeout also ends the episode as a failure for PPO (earlier runs
+  let PPO add the value of the state after the time limit, which softens the -30).
 - ``"progress_stall"`` (from rl3): ``"progress"`` plus a cost of 0.3 per step (STALL_COST, the stuck penalty
   spread over the 10 s stuck window) for standing still (< 2 km/h) while nothing is in the ego's path within 25 m
   along its route (tactical.TacticalController.time_to_collision). rl2 braked to a stop once an obstacle or event
@@ -23,6 +32,12 @@ Rewards (``reward``); all give +20 for arriving and -30 for being stuck or timin
   under gamma 0.99, braking until "stuck" at 10 s (discounted -11) beats any beginner who drives and leaves the
   road within seconds (-13 to -21), and rl1 braked for 22M steps.
 
+Lessons (``LESSONS``, from rl4; scripts.train_rl moves through them): "road" has no traffic and no event;
+"traffic" adds the tier's traffic; "obstacle_beside" a broken-down car in another lane; "obstacle_ahead" one in the
+ego's lane; "lead_brake" and "cut_in" those events; "full" is the scene distribution of validation and
+qualification. An episode of a lesson is a scene of that kind with every other parameter drawn as usual, at full
+difficulty; LESSON_REVIEW of the episodes come from earlier lessons, so earlier skills stay trained.
+
 ``PureRLEnv`` is the training environment; the trained network is saved as an avtest.policy.PureRLModel file, which
 drives like any SUT (scripts.qualify, scripts.run_search, scripts.watch_driver).
 """
@@ -32,16 +47,20 @@ import gymnasium as gym
 import numpy as np
 
 from . import scenario as sc, seeds
-from .policy import FrameHistory
+from .policy import FrameHistory, slew
 from .sim import E2E_OBS_DIM, FAILURE_PENALTY, STUCK_WINDOW, AVTestEnv, sensor_config
 
-REWARDS = ("progress_stall", "progress", "rl1")
+REWARDS = ("progress_pass", "progress_stall", "progress", "rl1")
 PROGRESS_POINTS_PER_M = 1.0
 PROGRESS_CAP_KMH = 60.0       # the road's cruise speed (the 60 km/h SUT and references)
 CRASH_PENALTY = 10.0          # collision or off-road; stuck and timeout keep sim.FAILURE_PENALTY (30)
 STALL_KMH = 2.0               # standing still
 STALL_CLEAR_M = 25.0          # nothing in the ego's path within this bumper gap along its route
 STALL_COST = FAILURE_PENALTY / STUCK_WINDOW     # 0.3 per step: the stuck penalty, paid while the stop lasts
+PASS_AHEAD_M = 60.0           # a stopped vehicle or object this near in the ego's lane blocks it
+PASS_POINTS_PER_M = 3.0       # per metre sideways towards the free lane; a change across 3-4 m lanes earns 4.5-6
+LESSONS = ("road", "traffic", "obstacle_beside", "obstacle_ahead", "lead_brake", "cut_in", "full")
+LESSON_REVIEW = 0.3           # share of episodes drawn from earlier lessons
 
 
 def stall_cost(vehicle) -> float:
@@ -53,6 +72,25 @@ def stall_cost(vehicle) -> float:
         return 0.0
     from .tactical import TacticalController
     return STALL_COST if TacticalController.time_to_collision(vehicle, STALL_CLEAR_M)[1] == float("inf") else 0.0
+
+
+def free_lane(vehicle):
+    """The neighbouring lane to move to, or None: a lane of the ego's road and direction that is free of stopped
+    vehicles and static objects for PASS_AHEAD_M along the route, while such an object blocks the ego's own lane
+    within that distance (tactical.TacticalController.stopped_object_ahead, the imitation teacher's lane guard:
+    objects the ego's lidar detects, placed by lane along the route). The left neighbour is tried first."""
+    from .tactical import TacticalController
+    lanes, lane = vehicle.navigation.current_ref_lanes, vehicle.lane
+    if lanes is None or lane not in lanes:
+        return None
+    if TacticalController.stopped_object_ahead(vehicle, lane, PASS_AHEAD_M) == float("inf"):
+        return None
+    here = lanes.index(lane)
+    for k in (here - 1, here + 1):
+        if 0 <= k < len(lanes) and \
+                TacticalController.stopped_object_ahead(vehicle, lanes[k], PASS_AHEAD_M) == float("inf"):
+            return lanes[k]
+    return None
 
 
 def curriculum_theta(theta: np.ndarray, difficulty: float) -> np.ndarray:
@@ -68,21 +106,52 @@ def curriculum_theta(theta: np.ndarray, difficulty: float) -> np.ndarray:
     return theta
 
 
+def lesson_scene(rng: np.random.Generator, lesson: str, tiers: tuple, weights) -> tuple:
+    """(scene, whether its event runs, tier) for one episode of ``lesson``: a train-split scene with θ drawn
+    uniformly, then made a scene of the lesson's kind (module docstring). The cut-in lesson uses the tiers that
+    have cut-ins; if none of ``tiers`` has, its scenes are the tier's own."""
+    names = [p.name for p in sc.PARAMS]
+    tier = tiers[int(rng.choice(len(tiers), p=weights))]
+    theta = np.array(sc.sample(rng, 1)[0], dtype=float)
+    events = lesson not in ("road", "traffic")
+    if lesson == "road":
+        theta[names.index("traffic_density")] = 0.0
+    elif lesson in ("obstacle_beside", "obstacle_ahead"):
+        theta = sc.with_event(theta, "obstacle", tier)
+        lane = sc.EVENT_LANES.index("same") if lesson == "obstacle_ahead" else \
+            int(rng.choice([k for k, name in enumerate(sc.EVENT_LANES) if name != "same"]))
+        theta[names.index("event_lane")] = (lane + 0.5) / len(sc.EVENT_LANES)
+    elif lesson == "lead_brake":
+        theta = sc.with_event(theta, "lead_brake", tier)
+    elif lesson == "cut_in":
+        with_cut_in = [t for t in tiers if "cut_in" in sc.TIERS[t]["events"]]
+        if with_cut_in:
+            if tier not in with_cut_in:
+                tier = with_cut_in[int(rng.integers(len(with_cut_in)))]
+            theta = sc.with_event(theta, "cut_in", tier)
+    elif lesson != "full" and lesson != "traffic":
+        raise ValueError(f"unknown lesson {lesson}")
+    return sc.decode(theta, seeds.draw(rng, "train"), tier), events, tier
+
+
 class PureRLEnv(gym.Env):
     """One training environment: every reset draws a tier from ``tiers`` (with ``weights``), θ uniformly (made
     easier by ``set_difficulty``) and a train-split map seed. Actions are MetaDrive's (steering, throttle/brake) in
-    [-1, 1], applied unchanged. Observations: the 813 sensor values and their change over 0.2 s (1,626 values).
-    ``reward``: one of REWARDS (module docstring)."""
+    [-1, 1], applied unchanged, or with the steering moved at most ``steer_rate`` per step (None: no limit).
+    Observations: the 813 sensor values and their change over 0.2 s (1,626 values). ``reward``: one of REWARDS
+    (module docstring). At an episode's end ``info`` also has the scene's event and the mean change of the applied
+    steering per step, for the training log."""
 
     def __init__(self, tiers: tuple = ("T1", "T2", "T3"), weights: tuple | None = None, seed: int = 0,
-                 reward: str = "progress_stall"):
+                 reward: str = "progress_pass", steer_rate: float | None = None):
         super().__init__()
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}")
-        self.tiers, self.reward = tuple(tiers), reward
+        self.tiers, self.reward, self.steer_rate = tuple(tiers), reward, steer_rate
         self.weights = np.full(len(self.tiers), 1 / len(self.tiers)) if weights is None else \
             np.asarray(weights, dtype=float) / np.sum(weights)
         self.rng, self.difficulty = np.random.default_rng(seed), 1.0
+        self.lesson, self.episode_lesson = None, None
         config = sensor_config(E2E_OBS_DIM)
         if reward != "rl1":            # MetaDrive's step reward becomes metres of progress x lane centring
             config.update(driving_reward=PROGRESS_POINTS_PER_M, speed_reward=0.0,
@@ -98,33 +167,74 @@ class PureRLEnv(gym.Env):
     def set_difficulty(self, d: float):
         self.difficulty = float(d)
 
+    def set_lesson(self, lesson: str | None):
+        """The lesson the next episodes are drawn from (one of LESSONS); None: rl1-rl3's scenes, every kind from the
+        first step, made easier by ``set_difficulty``."""
+        if lesson is not None and lesson not in LESSONS:
+            raise ValueError(f"lesson must be one of {LESSONS}")
+        self.lesson = lesson
+
     def reset(self, *, seed=None, options=None):
-        tier = self.tiers[int(self.rng.choice(len(self.tiers), p=self.weights))]
-        theta = curriculum_theta(sc.sample(self.rng, 1)[0], self.difficulty)
-        self.env.load(sc.decode(theta, seeds.draw(self.rng, "train"), tier))
+        if self.lesson is None:
+            tier = self.tiers[int(self.rng.choice(len(self.tiers), p=self.weights))]
+            theta = curriculum_theta(sc.sample(self.rng, 1)[0], self.difficulty)
+            scene, events, self.episode_lesson = sc.decode(theta, seeds.draw(self.rng, "train"), tier), True, None
+        else:
+            reached = LESSONS.index(self.lesson)
+            review = reached > 0 and self.rng.random() < LESSON_REVIEW
+            self.episode_lesson = LESSONS[int(self.rng.integers(reached))] if review else self.lesson
+            scene, events, tier = lesson_scene(self.rng, self.episode_lesson, self.tiers, self.weights)
+        self.env.events = events
+        self.env.load(scene)
         obs, info = self.env.reset()
         self.history.reset()
+        self.steer, self.steer_change, self.steps, self.passing = 0.0, 0.0, 0, None
         return self.history(obs), {"tier": tier}
 
+    def pass_hint(self) -> float:
+        """PASS_POINTS_PER_M per metre moved sideways towards the free lane since the last step (negative when
+        moving away); 0 when no lane is blocked, or on the first step with a new free lane."""
+        ego = self.env.agent
+        target = free_lane(ego)
+        if target is None:
+            self.passing = None
+            return 0.0
+        distance = abs(float(target.local_coordinates(ego.position)[1]))
+        gain = PASS_POINTS_PER_M * (self.passing[1] - distance) \
+            if self.passing is not None and self.passing[0] is target else 0.0
+        self.passing = (target, distance)
+        return gain
+
     def step(self, action):
-        obs, reward, terminated, truncated, info = self.env.step(np.clip(np.asarray(action, dtype=np.float32), -1, 1))
+        action = np.clip(np.asarray(action, dtype=np.float32), -1, 1)
+        steer = slew(self.steer, action[0], self.steer_rate)
+        self.steer_change += abs(steer - self.steer)
+        self.steer, self.steps, action[0] = steer, self.steps + 1, steer
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        keep = {k: v for k, v in info.items() if k in ("outcome", "route_completion")}
         if terminated or truncated:
             self.last_outcome = info["outcome"]
+            keep.update(event=self.env.scenario.values["event"] if self.env.events else "none",
+                        lesson=self.episode_lesson, steer_change=self.steer_change / self.steps)
+            if self.reward == "progress_pass":      # a timeout is a failure, not a cut-off: no value beyond it
+                terminated, truncated = True, False
         elif self.reward != "rl1":
             speed = self.env.agent.speed_km_h
             if speed > PROGRESS_CAP_KMH:
                 reward *= PROGRESS_CAP_KMH / speed
-            if self.reward == "progress_stall":
+            if self.reward != "progress":
                 reward -= stall_cost(self.env.agent)
-        return self.history(obs), reward, terminated, truncated, \
-            {k: v for k, v in info.items() if k in ("outcome", "route_completion")}
+            if self.reward == "progress_pass":
+                reward += self.pass_hint()
+        return self.history(obs), reward, terminated, truncated, keep
 
     def close(self):
         self.env.close()
 
 
-def env_fn(tiers: tuple, weights: tuple | None, seed: int, reward: str = "progress_stall"):
+def env_fn(tiers: tuple, weights: tuple | None, seed: int, reward: str = "progress_pass",
+           steer_rate: float | None = None):
     def make():
         import torch  # noqa: F401  (before MetaDrive)
-        return PureRLEnv(tiers, weights, seed, reward)
+        return PureRLEnv(tiers, weights, seed, reward, steer_rate)
     return make

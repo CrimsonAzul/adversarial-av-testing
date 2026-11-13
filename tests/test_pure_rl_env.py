@@ -29,3 +29,53 @@ def test_actions_go_to_the_car_unchanged_and_observations_are_what_d17_sees():
         assert env.difficulty == 0.3
     finally:
         env.close()
+
+
+def test_steering_rate_limit_and_episode_info():
+    """With a steering rate limit the car's steering moves at most that far per step towards the action; the
+    episode's last info names the scene's event and the mean steering change, and (reward progress_pass) an
+    episode never ends as a time-limit cut-off for PPO."""
+    env = PureRLEnv(("T1",), None, seed=4, steer_rate=0.1)
+    try:
+        env.reset()
+        applied = []
+        for action in ([0.25, 0.5], [0.25, 0.5], [0.25, 0.5], [-1.0, 0.5]):
+            env.step(np.array(action))
+            applied.append(env.env.agent.last_current_action[-1][0])
+        assert np.allclose(applied, [0.1, 0.2, 0.25, 0.15], atol=1e-6)
+        while True:                                                     # brake until "stuck"
+            _, _, term, trunc, info = env.step(np.array([0.0, -1.0]))
+            if term or trunc:
+                break
+        assert info["outcome"] == "stuck" and term and not trunc
+        assert info["event"] in ("lead_brake", "obstacle") and 0.0 < info["steer_change"] <= 0.1
+    finally:
+        env.close()
+
+
+def test_lessons_leave_out_the_event_and_traffic_and_name_themselves_in_the_episode_info():
+    env = PureRLEnv(("T1",), None, seed=4)
+    try:
+        env.set_lesson("road")
+        env.reset()
+        em = env.env.engine.managers["event_manager"]
+        assert env.episode_lesson == "road" and em.npc is None and em.warning is None
+        assert env.env.config["traffic_density"] == 0.0
+        while True:                                                     # brake until "stuck"
+            _, _, term, trunc, info = env.step(np.array([0.0, -1.0]))
+            if term or trunc:
+                break
+        assert info["lesson"] == "road" and info["event"] == "none" and info["outcome"] == "stuck"
+        env.set_lesson("obstacle_ahead")
+        for _ in range(30):                                             # 30% of episodes review an earlier lesson
+            env.reset()
+            if env.episode_lesson == "obstacle_ahead":
+                break
+        values = env.env.scenario.values
+        assert env.episode_lesson == "obstacle_ahead" and env.env.engine.managers["event_manager"].npc is not None
+        assert values["event"] == "obstacle" and values["event_lane"] == "same"
+        env.set_lesson(None)                                            # rl1-rl3's scenes: each with its event
+        env.reset()
+        assert env.episode_lesson is None and env.env.engine.managers["event_manager"].npc is not None
+    finally:
+        env.close()

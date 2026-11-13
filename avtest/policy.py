@@ -394,26 +394,40 @@ def end_to_end_metrics(model: EndToEndModel, obs: np.ndarray, act: np.ndarray, f
 PURE_RL_ENTRY = "pure_rl_meta.json"
 
 
+def slew(previous: float, target: float, rate: float | None) -> float:
+    """The steering applied this step: ``target``, moved at most ``rate`` from the steering applied last step
+    (None: no limit). 0.1 per 0.1 s step is 40 degrees of road-wheel angle per second on MetaDrive's 40-degree
+    lock. Without a limit a pure-RL policy chatters: rl3 changed its steering by 0.39 of full lock per step on
+    average and reversed it in 31% of steps (LOG.md, 2026-11-12)."""
+    target = float(np.clip(target, -1.0, 1.0))
+    return target if rate is None else float(previous + np.clip(target - previous, -rate, rate))
+
+
 class PureRLModel:
     """A driver trained by pure reinforcement learning (avtest.pure_rl, scripts.train_rl): a Stable-Baselines3 PPO
     policy on the 813 sensor values and their change over 0.2 s, whose (steering, throttle/brake) go to the
-    simulator unchanged. The file is the PPO zip plus PURE_RL_ENTRY: the input dimension and the observation
-    normalisation (VecNormalize's running mean and variance) the policy was trained with, applied here the same way.
-    ``predict`` keeps the episode's frame history: call ``reset`` at the start of every episode."""
+    simulator unchanged, or, from rl4, with the steering moved at most ``steer_rate`` per step (``slew``; part of
+    the driver, as in training). The file is the PPO zip plus PURE_RL_ENTRY: the input dimension, the observation
+    normalisation (VecNormalize's running mean and variance) the policy was trained with, applied here the same way,
+    and the steering rate limit. ``predict`` keeps the episode's frame history and last steering: call ``reset`` at
+    the start of every episode."""
 
     end_to_end = True
 
-    def __init__(self, ppo, obs_dim: int, mean, var, clip: float, eps: float):
+    def __init__(self, ppo, obs_dim: int, mean, var, clip: float, eps: float, steer_rate: float | None = None):
         import gymnasium as gym
         self.ppo, self.obs_dim = ppo, int(obs_dim)
         self.mean, self.var = np.asarray(mean, dtype=np.float64), np.asarray(var, dtype=np.float64)
         self.clip, self.eps = float(clip), float(eps)
+        self.steer_rate = None if steer_rate is None else float(steer_rate)
         self.observation_space = gym.spaces.Box(0.0, 1.0, (self.obs_dim,), np.float32)
         self.history = FrameHistory()
+        self.steer = 0.0
         self.last_intent = 0                    # no lane-intent output; shown as "keep" by scripts.watch_driver
 
     def reset(self) -> None:
         self.history.reset()
+        self.steer = 0.0
 
     def normalise(self, features) -> np.ndarray:
         x = (np.asarray(features, dtype=np.float64) - self.mean) / np.sqrt(self.var + self.eps)
@@ -421,16 +435,20 @@ class PureRLModel:
 
     def act_features(self, features) -> np.ndarray:
         action, _ = self.ppo.predict(self.normalise(features), deterministic=True)
-        return np.clip(np.asarray(action, dtype=np.float32).reshape(2), -1.0, 1.0)
+        action = np.clip(np.asarray(action, dtype=np.float32).reshape(2), -1.0, 1.0)
+        self.steer = action[0] = slew(self.steer, action[0], self.steer_rate)
+        return action
 
     def predict(self, obs, deterministic: bool = True):
         return self.act_features(self.history(obs)), None
 
     @staticmethod
-    def save(ppo, obs_rms, clip: float, eps: float, obs_dim: int, path) -> None:
-        """Write the PPO policy and the normalisation (``obs_rms``: VecNormalize.obs_rms) as one driver file."""
+    def save(ppo, obs_rms, clip: float, eps: float, obs_dim: int, path, steer_rate: float | None = None) -> None:
+        """Write the PPO policy, the normalisation (``obs_rms``: VecNormalize.obs_rms) and the steering rate limit
+        it was trained with as one driver file."""
         ppo.save(path)
         meta = {"obs_dim": int(obs_dim), "history_steps": HISTORY_STEPS, "clip": float(clip), "eps": float(eps),
+                "steer_rate": steer_rate,
                 "mean": np.asarray(obs_rms.mean, dtype=float).tolist(),
                 "var": np.asarray(obs_rms.var, dtype=float).tolist()}
         with zipfile.ZipFile(path, "a") as archive:
@@ -444,7 +462,7 @@ class PureRLModel:
         if meta["history_steps"] != HISTORY_STEPS:
             raise ValueError(f"{path} was trained with a {meta['history_steps']}-step history")
         return cls(PPO.load(str(path), device="cpu"), meta["obs_dim"], meta["mean"], meta["var"], meta["clip"],
-                   meta["eps"])
+                   meta["eps"], meta.get("steer_rate"))        # files before rl4 have no limit
 
 
 def is_pure_rl_model(path) -> bool:

@@ -1,36 +1,51 @@
 """Train an end-to-end driver by pure reinforcement learning: PPO from random weights, no teacher (avtest.pure_rl;
 author's decision, LOG.md 2026-11-11). Resumable sessions; the same command continues a run.
 
-    .venv\\Scripts\\python.exe -m scripts.train_rl --name rl1 --hours 8
-    .venv\\Scripts\\python.exe -m scripts.train_rl --name rl1 --check        # few-minute pipeline check
+    .venv\\Scripts\\python.exe -m scripts.train_rl --name rl4 --hours 200
+    .venv\\Scripts\\python.exe -m scripts.train_rl --name rl4 --check        # few-minute pipeline check
 
 The policy sees what d17 sees (813 sensor values with the lane model, plus their change over 0.2 s) and drives
-MetaDrive directly. The reward is avtest.pure_rl's "progress_stall" reward: 1 point per metre along the route, counted
-up to 60 km/h, -10 for a collision or leaving the road, -0.3 per step of standing still with nothing in the path
-within 25 m, +20 for arriving, -30 for stuck or timeout. rl1 used the evaluation reward, which made braking until
-"stuck" the best a beginner could do; rl2 used "progress" (no standstill cost) and learned to stop once an event
-object came into view (LOG.md, 2026-11-12); --reward reproduces either. Every episode is a training scene of
-T1, T2 or T3 (equal shares), made easier at the start: the
-difficulty (traffic density, event intensity, event distance and speed) ramps from 0.3 to 1 over the first
-``curriculum_steps``. Observations and rewards are normalised with running statistics (VecNormalize); the
-observation statistics are saved inside every driver file. The learning rate falls linearly from ``lr_start`` to
-``lr_end`` over ``lr_decay_steps`` and stays there.
+MetaDrive directly; its steering moves at most ``steer_rate`` (0.1 of full lock) per step, a limit saved in every
+driver file. The reward is avtest.pure_rl's "progress_pass" reward: 1 point per metre along the route, counted up to
+60 km/h, -10 for a collision or leaving the road, -0.3 per step of standing still with nothing in the path within
+25 m, 3 points per metre moved sideways towards a free lane while the ego's lane is blocked, +20 for arriving, -30
+for stuck or timeout.
 
-Every chunk (1M steps) the run is saved (model_last.zip, vecnormalize_last.pkl) and logged (train_log.jsonl: training
-episode outcomes, PPO diagnostics). Every ``val_every`` chunks the driver is saved as checkpoints/steps_<n>.zip,
-validated exactly as d17 was (the 200-scene validation panel as T2, T1 and T3; avtest.progress) with showcase
-recordings, and model_best.zip keeps the checkpoint with the best mean of the three tiers. A session ends after
---hours at a chunk boundary, or when runs/driver/<name>/PAUSE exists; STOP saves within ~1,000 steps and exits.
+The driver is taught in lessons (avtest.pure_rl.LESSONS), each a kind of training scene: the road alone, then
+traffic, an obstacle in another lane, an obstacle in its own lane, a braking lead vehicle, a cut-in, and last the full
+scene distribution it is validated and qualified on. 70% of episodes come from the current lesson and 30% from earlier
+ones. Training moves on when the driver has succeeded in ``lesson_gates`` of its last ``lesson_window`` episodes of
+the current lesson (LessonGate), so it never faces a skill before the ones it builds on, and the log shows which
+skill it is learning. Earlier runs (LOG.md, 2026-11-12) met every kind of scene from the first step, made easier by a
+schedule of step counts: rl1 learned to brake, rl2 to stop once an event object came into view, and rl3 chattered
+its steering and never passed an obstacle. --curriculum steps, --steer-rate 0 and --reward reproduce them.
+
+Observations and rewards are normalised with running statistics (VecNormalize); the observation statistics are saved
+inside every driver file. The learning rate falls linearly from ``lr_start`` to ``lr_end`` over ``lr_decay_steps``
+and stays there.
+
+Every chunk (1M steps) the run is saved (model_last.zip, vecnormalize_last.pkl, curriculum.json, and driver_last.zip
+for scripts.watch_driver) and logged (train_log.jsonl: training episode outcomes, also per lesson and per event, the
+mean steering change per step, PPO diagnostics). In the last lesson, every ``val_every`` chunks the driver is saved as
+checkpoints/steps_<n>.zip, validated exactly as d17 was (the 200-scene validation panel as T2, T1 and T3;
+avtest.progress) with showcase recordings, and model_best.zip keeps the checkpoint with the best mean of the three
+tiers.
+
+A session ends after --hours at a chunk boundary, when runs/driver/<name>/PAUSE exists, or by itself (stop_reason;
+--no-stop turns this off): when a lesson is not passed within ``lesson_patience`` chunks, or when the best validation
+result is ``val_patience`` validations old. STOP saves within ~1,000 steps and exits.
 """
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import shutil
 import time
 
 import torch  # noqa: F401  (before MetaDrive)
 import numpy as np
 
+from avtest.pure_rl import LESSONS
 from avtest.records import JsonlLog, ROOT, control_state, read_json, write_json
 
 DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "chunk_steps": 1_000_000,
@@ -38,14 +53,20 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "lr_decay_steps": 100_000_000, "n_steps": 1024, "batch_size": 1024, "n_epochs": 5, "gamma": 0.99,
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
-            "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_stall"}
-LEGACY = {"reward": "rl1"}      # settings of runs whose config.json predates the key (rl1)
+            "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_pass",
+            "steer_rate": 0.1, "curriculum": "lessons", "first_lesson": LESSONS[0],
+            "lesson_gates": {"road": 0.8, "traffic": 0.8, "obstacle_beside": 0.7, "obstacle_ahead": 0.7,
+                             "lead_brake": 0.7, "cut_in": 0.7},
+            "lesson_window": 400, "lesson_patience": 20, "val_patience": 10}
+LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience", "val_patience")
+# settings of runs whose config.json predates a key (rl1-rl3)
+LEGACY = {"reward": "rl1", "steer_rate": None, "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
 PPO_KEYS = ("n_steps", "batch_size", "n_epochs", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
             "max_grad_norm", "target_kl")
 
 
 def difficulty(steps: int, cfg: dict) -> float:
-    """0.3 -> 1.0 linearly over curriculum_steps, then 1.0."""
+    """--curriculum steps: 0.3 -> 1.0 linearly over curriculum_steps, then 1.0."""
     return 1.0 if steps >= cfg["curriculum_steps"] else 0.3 + 0.7 * steps / cfg["curriculum_steps"]
 
 
@@ -53,6 +74,65 @@ def learning_rate(steps: int, cfg: dict) -> float:
     """lr_start -> lr_end linearly over lr_decay_steps, then lr_end."""
     f = min(steps / cfg["lr_decay_steps"], 1.0)
     return cfg["lr_start"] + f * (cfg["lr_end"] - cfg["lr_start"])
+
+
+class LessonGate:
+    """Decides when training moves to the next lesson: when the driver succeeded in ``gates[lesson]`` of its last
+    ``window`` episodes of the current lesson (review episodes of earlier lessons do not count). The last lesson has
+    no gate. Success is measured in training, with the action noise PPO explores with."""
+
+    def __init__(self, lesson: str, gates: dict, window: int):
+        self.lesson, self.gates, self.recent = lesson, gates, deque(maxlen=window)
+
+    def record(self, lesson: str, success: bool) -> str | None:
+        """Count one finished episode of ``lesson``; the new lesson if it passes the gate, else None."""
+        gate = self.gates.get(self.lesson)
+        if gate is None or lesson != self.lesson:
+            return None
+        self.recent.append(bool(success))
+        if len(self.recent) < self.recent.maxlen or sum(self.recent) < gate * len(self.recent):
+            return None
+        self.lesson = LESSONS[LESSONS.index(self.lesson) + 1]
+        self.recent.clear()
+        return self.lesson
+
+    @property
+    def share(self) -> float | None:
+        """Success share of the episodes counted so far towards the current gate."""
+        return sum(self.recent) / len(self.recent) if self.recent else None
+
+
+def gate_callback(gate: LessonGate, on_pass):
+    """The PPO callback that feeds finished training episodes to ``gate`` and switches the simulators' lesson."""
+    from stable_baselines3.common.callbacks import BaseCallback
+
+    class Gate(BaseCallback):
+        def _on_step(self) -> bool:
+            for info, done in zip(self.locals["infos"], self.locals["dones"]):
+                if done and info.get("lesson"):
+                    lesson = gate.record(info["lesson"], info.get("outcome") == "success")
+                    if lesson:
+                        self.training_env.env_method("set_lesson", lesson)
+                        on_pass(self.num_timesteps, lesson)
+            return True
+
+    return Gate()
+
+
+def stop_reason(lesson: str | None, chunks_in_lesson: int, history: list, cfg: dict) -> str | None:
+    """Why a lessons run should end by itself, or None: a gated lesson not passed within lesson_patience chunks
+    (the driver is not learning that skill: diagnose it), or, in the last lesson, a best validation result that is
+    val_patience validations old (training has stopped improving: qualify model_best.zip)."""
+    if lesson is None:
+        return None
+    if lesson in cfg["lesson_gates"]:
+        if chunks_in_lesson >= cfg["lesson_patience"]:
+            return f"stalled: lesson '{lesson}' not passed in {chunks_in_lesson} chunks"
+        return None
+    vals = [h["val_all_success"] for h in history if h.get("val_all_success") is not None]
+    if vals and len(vals) - 1 - int(np.argmax(vals)) >= cfg["val_patience"]:
+        return f"plateau: best validation mean {max(vals):.1%} is {cfg['val_patience']} validations old"
+    return None
 
 
 def saved_steps(path) -> int:
@@ -66,12 +146,13 @@ def saved_steps(path) -> int:
         return int(json.loads(z.read("data"))["num_timesteps"])
 
 
-def save_driver(model, venv, path) -> None:
-    """The policy as a driver file (avtest.policy.PureRLModel) recording that no controller acts on it."""
+def save_driver(model, venv, path, steer_rate: float | None) -> None:
+    """The policy as a driver file (avtest.policy.PureRLModel) recording its steering rate limit and that no
+    controller acts on it."""
     from avtest.policy import PureRLModel
     from avtest.sim import E2E_OBS_DIM
     from avtest.tactical import END_TO_END, stamp_controller
-    PureRLModel.save(model, venv.obs_rms, venv.clip_obs, venv.epsilon, E2E_OBS_DIM, path)
+    PureRLModel.save(model, venv.obs_rms, venv.clip_obs, venv.epsilon, E2E_OBS_DIM, path, steer_rate)
     stamp_controller(path, END_TO_END)
 
 
@@ -82,8 +163,14 @@ def main() -> None:
     p.add_argument("--envs", type=int, default=DEFAULTS["envs"])
     p.add_argument("--check", action="store_true", help="tiny run through every step (2 chunks), then exits")
     p.add_argument("--until", type=int, default=None, help="stop once this many steps are done (default: no limit)")
-    p.add_argument("--reward", choices=("progress_stall", "progress", "rl1"), default=DEFAULTS["reward"],
-                   help="training reward (avtest.pure_rl); progress and rl1 are kept to reproduce rl2 and rl1")
+    p.add_argument("--reward", choices=("progress_pass", "progress_stall", "progress", "rl1"),
+                   default=DEFAULTS["reward"],
+                   help="training reward (avtest.pure_rl); the others are kept to reproduce rl3, rl2 and rl1")
+    p.add_argument("--steer-rate", type=float, default=DEFAULTS["steer_rate"],
+                   help="largest steering change per step, of full lock; 0 for no limit (rl1-rl3)")
+    p.add_argument("--curriculum", choices=("lessons", "steps"), default=DEFAULTS["curriculum"],
+                   help="lessons with gates, or rl1-rl3's difficulty schedule by step count")
+    p.add_argument("--no-stop", action="store_true", help="do not end the session on a stalled lesson or a plateau")
     args = p.parse_args()
 
     from stable_baselines3 import PPO
@@ -93,12 +180,18 @@ def main() -> None:
     from avtest.pure_rl import env_fn
     from scripts.train_driver import make_monitor, ppo_diagnostics
 
-    cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward)
+    cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
+               curriculum=args.curriculum)
+    lessons = cfg["curriculum"] == "lessons"
+    if not lessons:
+        cfg.update({k: None for k in LESSON_KEYS})
     out = ROOT / "runs/driver" / args.name
     stop_at = None
     if args.check:
         cfg.update(envs=2, chunk_steps=512, val_every=1, curriculum_steps=1024, n_steps=128, batch_size=128,
                    val_panel=4, val_workers=2)
+        if lessons:     # start one lesson before the last and pass it on the first episode, so validation runs too
+            cfg.update(first_lesson=LESSONS[-2], lesson_window=1, lesson_gates={k: 0.0 for k in LESSONS[:-1]})
         out, stop_at = out.with_name(args.name + "_check"), 1024
     stop_at = args.until or stop_at
     out.mkdir(parents=True, exist_ok=True)
@@ -111,12 +204,23 @@ def main() -> None:
     history = log.read()
     best = max((h["val_all_success"] for h in history if h.get("val_all_success") is not None), default=-1.0)
     resume_steps = saved_steps(out / "model_last.zip")
+    # the lesson reached, the chunks spent in it, and when each lesson was passed
+    state = read_json(out / "curriculum.json") if (out / "curriculum.json").exists() else \
+        {"lesson": cfg["first_lesson"], "chunks": 0, "passed": []}
+    gate = LessonGate(state["lesson"], cfg["lesson_gates"], cfg["lesson_window"]) if lessons else None
+
+    def lesson_passed(steps: int, lesson: str) -> None:
+        state.update(lesson=lesson, chunks=0)
+        state["passed"].append([int(steps), lesson])
+        write_json(out / "curriculum.json", state)
+        print(f"{steps:>12,} steps | lesson passed; next: {lesson}", flush=True)
 
     def simulators(steps: int):
         """The training environments; different scenario streams every session and after every validation,
         reproducible from the step count."""
         return VecMonitor(SubprocVecEnv([env_fn(tuple(cfg["tiers"]), tuple(cfg["tier_weights"]),
-                                                cfg["seed"] + 1000 * i + steps // 1000, cfg["reward"])
+                                                cfg["seed"] + 1000 * i + steps // 1000, cfg["reward"],
+                                                cfg["steer_rate"])
                                          for i in range(cfg["envs"])], start_method="spawn"))
 
     venv = simulators(resume_steps)
@@ -134,7 +238,7 @@ def main() -> None:
                     **{k: cfg[k] for k in PPO_KEYS})
     started = time.time()
     print(f"pure-RL driver {out.name}: {model.num_timesteps:,} steps done; {cfg['envs']} environments; session "
-          f"budget {args.hours} h", flush=True)
+          f"budget {args.hours} h" + (f"; lesson {state['lesson']}" if lessons else ""), flush=True)
 
     def session_over() -> str | None:
         return control_state(out) or ("hours used" if time.time() - started > args.hours * 3600 else None)
@@ -144,16 +248,20 @@ def main() -> None:
             if session_over():
                 print(f"session ends ({session_over()}); continue with the same command", flush=True)
                 break
-            d, lr = difficulty(model.num_timesteps, cfg), learning_rate(model.num_timesteps, cfg)
+            d = 1.0 if lessons else difficulty(model.num_timesteps, cfg)
+            lr = learning_rate(model.num_timesteps, cfg)
             venv.env_method("set_difficulty", d)
+            if lessons:
+                venv.env_method("set_lesson", gate.lesson)
             model.lr_schedule = ConstantSchedule(lr)
             monitor = make_monitor(out)
             t0 = time.time()
             model.learn(total_timesteps=cfg["chunk_steps"], reset_num_timesteps=False, progress_bar=False,
-                        callback=monitor)
+                        callback=[monitor] + ([gate_callback(gate, lesson_passed)] if lessons else []))
             train_s = time.time() - t0
             model.save(out / "model_last.zip")
             venv.save(str(out / "vecnormalize_last.pkl"))
+            save_driver(model, venv, out / "driver_last.zip", cfg["steer_rate"])
             if monitor.stopped:
                 print(f"STOP: saved at {model.num_timesteps:,} steps; continue with the same command", flush=True)
                 break
@@ -161,12 +269,17 @@ def main() -> None:
             row = {"steps": done, "difficulty": d, "learning_rate": lr, "train_s": train_s,
                    "steps_per_s": cfg["chunk_steps"] / train_s, **monitor.summary(), **ppo_diagnostics(model),
                    "utc": time.time()}
+            if lessons:
+                state["chunks"] += 1
+                write_json(out / "curriculum.json", state)
+                row.update(lesson=gate.lesson, lesson_chunks=state["chunks"], lesson_window_success=gate.share,
+                           lesson_window_episodes=len(gate.recent))
             chunk = round(done / cfg["chunk_steps"])
-            if chunk % cfg["val_every"] == 0:
+            if chunk % cfg["val_every"] == 0 and (not lessons or gate.lesson == LESSONS[-1]):
                 label = f"steps_{done:010d}"
                 (out / "checkpoints").mkdir(exist_ok=True)
                 checkpoint = out / "checkpoints" / f"{label}.zip"
-                save_driver(model, venv, checkpoint)
+                save_driver(model, venv, checkpoint, cfg["steer_rate"])
                 # the training simulators are closed while validation runs its own (about 350 MB each), then
                 # replaced by fresh ones; PPO starts new episodes on them
                 venv.venv.close()
@@ -187,11 +300,24 @@ def main() -> None:
             val = (f" | val T1 {progress.pct(row['val_t1_success'])} T2 {progress.pct(row['val_success'])} "
                    f"T3 {progress.pct(row['val_t3_success'])} (best mean {progress.pct(best)})"
                    if "val_success" in row else "")
-            stuck = row["train_outcomes"].get("stuck", 0) / row["train_episodes"] if row["train_episodes"] else None
-            print(f"{done:>12,} steps | difficulty {d:.2f} | lr {lr:.1e} | train episodes {row['train_episodes']} "
-                  f"success {progress.pct(row['train_success'])} stuck {progress.pct(stuck)} route "
-                  f"{progress.pct(row['train_mean_route_completion'])} return {row['train_mean_return'] or 0:.1f}"
+            n = row["train_episodes"]
+            share = {k: (row["train_outcomes"].get(k, 0) / n if n else None)
+                     for k in ("stuck", "offroad", "collision")}
+            where = f"difficulty {d:.2f}"
+            if lessons:
+                target = cfg["lesson_gates"].get(gate.lesson)
+                where = f"lesson {LESSONS.index(gate.lesson) + 1}/{len(LESSONS)} {gate.lesson}" + \
+                    (f": {progress.pct(gate.share)} of its last {len(gate.recent)} episodes (gate {target:.0%})"
+                     if target is not None else "")
+            print(f"{done:>12,} steps | {where} | all training episodes: success {progress.pct(row['train_success'])} "
+                  f"stuck {progress.pct(share['stuck'])} off-road {progress.pct(share['offroad'])} collision "
+                  f"{progress.pct(share['collision'])} | steering change {row.get('train_mean_steer_change') or 0:.3f}"
                   f"{val} | {row['steps_per_s']:.0f} steps/s", flush=True)
+            reason = None if args.no_stop else \
+                stop_reason(gate.lesson if lessons else None, state["chunks"], log.read(), cfg)
+            if reason:
+                print(f"session ends ({reason}); --no-stop continues regardless", flush=True)
+                break
     finally:
         venv.close()
 

@@ -6,6 +6,7 @@ progress, -30    brake -11.5, beginners  -9.1 / -16.8 (the fast beginner still l
 progress, -10    brake -11.5, beginners  +1.6 /  -2.0, creep +5.6, reckless +44.0, d17 +71.8 (rl2).
 rl2 then learned to stop once an event object came into view (LOG.md, 2026-11-12); the "shy" driver does that, and
 progress_stall (rl3) makes each step of a stop with a clear path cost (test_standing_still_costs_only_...).
+rl2 and rl3 never passed an obstacle; progress_pass (rl4) adds a hint towards the free lane (test_passing_hint_...).
 Own module: one MetaDrive engine at a time."""
 import numpy as np
 import torch  # noqa: F401  (before MetaDrive)
@@ -97,8 +98,8 @@ def returns(reward: str, scenes: int = 6, difficulty: float = 0.3) -> dict:
     return out
 
 
-def test_progress_stall_reward_makes_driving_pay_for_a_beginner_and_keeps_careful_driving_best():
-    r = returns("progress_stall")
+def test_progress_pass_reward_makes_driving_pay_for_a_beginner_and_keeps_careful_driving_best():
+    r = returns("progress_pass")
     disc = {k: v[0] for k, v in r.items()}
     total = {k: v[1] for k, v in r.items()}
     # a beginner gains by driving rather than braking (rl1's reward: the opposite)
@@ -126,14 +127,19 @@ def obstacle_ahead_scene() -> sc.Scenario:
     return scene
 
 
-def drive(env, scene, throttle) -> tuple[list, list, str]:
-    """(rewards, speeds in km/h, outcome) of one episode on ``scene``, steering straight, throttle(vehicle)."""
+def drive(env, scene, throttle=None, driver=None) -> tuple[list, list, str]:
+    """(rewards, speeds in km/h, outcome) of one episode on ``scene``: steering straight with throttle(vehicle), or
+    driven by ``driver``."""
     env.env.load(scene)
-    env.env.reset()
+    obs, _ = env.env.reset()
     env.history.reset()
+    env.steer, env.steer_change, env.steps, env.passing = 0.0, 0.0, 0, None
+    if driver is not None:
+        driver.start(env.env)
     rewards, speeds = [], []
     while True:
-        _, r, term, trunc, info = env.step(np.array([0.0, throttle(env.env.agent)], np.float32))
+        action = driver.act(env.env, obs[:813]) if driver is not None else [0.0, throttle(env.env.agent)]
+        obs, r, term, trunc, info = env.step(np.array(action, np.float32))
         rewards.append(r)
         speeds.append(env.env.agent.speed_km_h)
         if term or trunc:
@@ -160,3 +166,25 @@ def test_standing_still_costs_only_when_the_path_is_clear():
         assert rewards[-1] == -30.0
     finally:
         env.close()
+
+
+def test_passing_hint_pays_for_moving_to_the_free_lane_and_nothing_for_waiting():
+    """On a straight road with a broken-down car in the ego's lane, d17 changes lane and passes: progress_pass pays
+    it a few points more than progress_stall (3 per metre sideways until it is in the free lane). Waiting behind
+    the triangle without moving sideways earns no hint."""
+    scene = obstacle_ahead_scene()
+    waiter = lambda ego: -1.0 if TacticalController.time_to_collision(ego, 40.0)[1] < 12.0 else 0.3
+    totals = {}
+    for reward in ("progress_stall", "progress_pass"):
+        env = PureRLEnv(reward=reward)
+        try:
+            rewards, _, outcome = drive(env, scene, driver=SUTDriver("models/sut.zip"))
+            assert outcome == "success"
+            waited, _, stuck = drive(env, scene, waiter)
+            assert stuck == "stuck"
+            totals[reward] = (float(np.sum(rewards)), float(np.sum(waited)))
+        finally:
+            env.close()
+    hint = totals["progress_pass"][0] - totals["progress_stall"][0]
+    assert 2.0 < hint < 8.0, totals
+    assert abs(totals["progress_pass"][1] - totals["progress_stall"][1]) < 0.5, totals

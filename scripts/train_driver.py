@@ -65,7 +65,7 @@ def make_monitor(out):
         def __init__(self):
             super().__init__()
             self.outcomes, self.returns, self.lengths, self.stopped = Counter(), [], [], False
-            self.completion = []
+            self.completion, self.steer_change, self.by_event, self.by_lesson = [], [], {}, {}
 
         def _on_step(self) -> bool:
             for info, done in zip(self.locals["infos"], self.locals["dones"]):
@@ -73,6 +73,11 @@ def make_monitor(out):
                     self.outcomes[info.get("outcome") or "unknown"] += 1
                     if info.get("route_completion") is not None:
                         self.completion.append(float(info["route_completion"]))
+                    if "event" in info:                       # pure-RL training (avtest.pure_rl.PureRLEnv)
+                        self.by_event.setdefault(info["event"], Counter())[info.get("outcome") or "unknown"] += 1
+                        self.steer_change.append(float(info["steer_change"]))
+                        if info.get("lesson"):
+                            self.by_lesson.setdefault(info["lesson"], Counter())[info.get("outcome") or "unknown"] += 1
                     if "episode" in info:
                         self.returns.append(info["episode"]["r"])
                         self.lengths.append(info["episode"]["l"])
@@ -83,7 +88,11 @@ def make_monitor(out):
 
         def summary(self) -> dict:
             n = sum(self.outcomes.values())
-            return {"train_episodes": n, "train_outcomes": dict(self.outcomes),
+            pure_rl = {"train_outcomes_by_event": {e: dict(c) for e, c in sorted(self.by_event.items())},
+                       "train_mean_steer_change": float(np.mean(self.steer_change))} if self.by_event else {}
+            if self.by_lesson:
+                pure_rl["train_outcomes_by_lesson"] = {k: dict(c) for k, c in sorted(self.by_lesson.items())}
+            return {**pure_rl, "train_episodes": n, "train_outcomes": dict(self.outcomes),
                     "train_success": self.outcomes["success"] / n if n else None,
                     "train_mean_return": float(np.mean(self.returns)) if self.returns else None,
                     "train_mean_length": float(np.mean(self.lengths)) if self.lengths else None,

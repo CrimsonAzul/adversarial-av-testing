@@ -427,6 +427,7 @@ class AVTestEnv(MetaDriveEnv):
         self._tracks: dict = {}
         super().__init__(dict(BASE_CONFIG, **config))
         self.scenario: sc.Scenario | None = None
+        self.events = True              # False: the scenario's scripted event is left out (pure-RL lessons)
         self._positions: list = []
         self.telemetry: dict = {}
 
@@ -471,13 +472,16 @@ class AVTestEnv(MetaDriveEnv):
             parts.append(object_list(self.agent, self._tracks))
         return obs if len(parts) == 1 else np.concatenate(parts).astype(np.float32)
 
+    def event_values(self):
+        return self.scenario.values if (self.scenario is not None and self.events) else None
+
     def engine_values(self):
         if self.engine is not None and "event_manager" in self.engine.managers:
-            self.engine.managers["event_manager"].values = self.scenario.values
+            self.engine.managers["event_manager"].values = self.event_values()
 
     def lazy_init(self):
         super().lazy_init()
-        self.engine.managers["event_manager"].values = self.scenario.values if self.scenario else None
+        self.engine.managers["event_manager"].values = self.event_values()
 
     def step(self, action):
         obs, reward, terminated, truncated, info = super().step(action)

@@ -2146,3 +2146,95 @@ rl3 runs on after chunk 3 and is judged when the author next checks.
 **rl3:**
 - Started 17:28 from random weights: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl3 --hours 200`, in a terminal tab. `config.json` records `"reward": "progress_stall"`.
 - Chunks took 37–53 min in rl2, so chunk 3 should be logged about 2–2.5 h after the start.
+
+## 2026-11-12 — rl3 pilot: C3 and C4 fail; rl3 stopped; diagnosis
+
+**Verdict**, from rl3's training-log rows (chunk 3 logged at 19:46):
+
+| | Criterion | Chunks 1 → 2 → 3 | Result |
+|---|---|---|---|
+| C1 | stuck ≤ 30% in chunk 3 | 39% → 28% → **27%** (978 of 3,638) | passes |
+| C2 | route completion rises, ≥ 15% in chunk 3 | 31% → 38% → 44% | passes |
+| C3 | collisions ≤ 20% in chunk 3 | 13% → 26% → **21.6%** (785 of 3,638) | **fails** |
+| C4 | off-road ≤ 30% in chunk 3 | 36% → 34% → **31.1%** (1,131 of 3,638) | **fails** |
+
+- Training success: 10% → 12% → 20% (rl2: 15% in chunk 3). Validation at 2M steps: T1 8.5%, T2 10.5%, T3 1.5%.
+- The standstill cost did what it was for (stuck 27% against rl2's 43%), and part of the difference became collisions and off-road.
+
+**Stopped** (author, "Stop and diagnose"): STOP at 20:08; rl3 saved at 3,504,816 steps. Its files are kept in `runs/driver/rl3`.
+
+**Diagnosis.** rl3's last policy was replayed on the 120 training scenes used for rl2 (difficulty 0.38), with actions sampled as in training and again without action noise. rl2's last policy was replayed on the same scenes.
+
+| | Success | Stuck | Off-road | Collision | Timeout |
+|---|---|---|---|---|---|
+| rl2, sampled | 23 | 48 | 33 | 14 | 2 |
+| rl3, sampled | 33 | 39 | 27 | 21 | 0 |
+| rl3, no action noise | 31 | 34 | 31 | 24 | 0 |
+
+- **The action noise is not the cause.** Without it rl3 fails as often and in the same ways. The noise is large (std 0.23 of full lock on steering, 0.33 on throttle), but the policy's own choices are the problem.
+- **Steering chatter.** Without noise, above 10 km/h, rl3 changes its steering by 0.39 of full lock per 0.1 s step on average. The change exceeds 0.3 in 51% of steps, and the steering reverses with such a change in 31% of steps (rl2: 0.37, 47%, 31%). On a straight road at 50 km/h a trace shows +0.71, −0.06, −0.48, +0.25, −0.77, −0.90, +0.91. The car stays in its lane only while the swings cancel.
+- **Off-road** (rl3, sampled: 27): 16 on the first, straight block, at a median 19 km/h. Without noise: 19 of 31.
+- **Collisions** (rl3, sampled: 21): 12 into the braking lead vehicle from behind and 9 into an obstacle's warning triangle. Median speed 2 s before impact: 39 km/h.
+- **Neither run ever passes an obstacle.** Obstacle scenes: rl2 0 of 49 succeed; rl3 0 of 49 (33 stuck, 9 collision, 7 off-road), also 0 of 49 without noise. d17 completes all 49.
+  - With the obstacle in another lane (32 scenes), where no lane change is needed: rl3 is stuck in 26, off-road in 5 and collides in 1.
+  - With the obstacle in its own lane, traces show rl3 driving into the triangle at 38–40 km/h without braking or steering away, while its own value estimate falls as the gap closes (2.05 at 85 m, 0.66 at 5 m).
+- **The stop is a dead end.** Beside an obstacle in another lane, rl3 sits braking (throttle −0.4 to −0.6), pays the standstill cost every step and estimates a negative value. In 26 of its 39 stuck replays it paid that cost for the whole last 10 s. One random step of throttle changes nothing, so the stop is not unlearned from there.
+- **A suspected loophole is not there:** waiting behind an object is free under `progress_stall`, but rl3 moved into the obstacle's lane in only 3 of 32 scenes.
+
+Probe scripts (`probe_crash.py`, `analyse_crash.py`, `trace_rl3.py`, `chatter.py`) are in the session scratchpad.
+
+## 2026-11-12 — Review of the pure-RL pipeline; lesson curriculum for rl4 (logged 2026-11-13)
+
+**Decision (author):** "analyse the full RL training scripts and improve them if need be", then "conceptualize a foolproof training pipeline for a full RL driver and let me train it". The author starts and follows rl4. No training run was made with the new pipeline.
+
+**Checked and left unchanged:**
+- The driver file normalises its input exactly as training did, and its frame history restarts every episode (both tested).
+- Resuming reads the step count from the model file. Simulators are replaced after each validation.
+- PPO settings, networks, learning-rate schedule and validation.
+- Input scaling: 329 of the 813 change inputs have a standard deviation below 0.01, so normalisation amplifies them about 100 times, as it does for d17. This makes the policy sensitive to small changes; it is a possible contributor to the chatter and was not changed.
+
+**Found and changed:**
+
+| Finding (rl1–rl3) | Change |
+|---|---|
+| Steering chatter: 0.39 of full lock per step, reversing in 31% of steps | Steering moves at most 0.1 of full lock per 0.1 s step, about 40° of road-wheel angle per second. The limit is part of the driver: applied in training and saved in every driver file (`avtest.policy.slew`, `steer_rate`). |
+| No obstacle ever passed (0 of 49 scenes, rl2 and rl3) | Reward `progress_pass`: while a stopped vehicle or object blocks the ego's lane within 60 m and a neighbouring lane is free, each metre sideways towards that lane pays 3 points and each metre back costs 3. |
+| A timeout's −30 was softened: PPO added the value of the state after the time limit | With `progress_pass`, a timeout ends the episode as a failure. |
+| Every kind of scene from the first step, made easier by a schedule of step counts | Lessons with gates (below). |
+| Each diagnosis needed replays | The training log records outcomes per lesson and per event and the mean steering change per step; the progress line shows the lesson, its gate and the failure shares. |
+| Runs had to be watched and judged by hand | The session ends by itself on a stalled lesson or a validation plateau. |
+
+**Lessons** (`avtest.pure_rl.LESSONS`, `scripts/train_rl.py`):
+
+| # | Lesson | Scenes | Gate |
+|---|---|---|---|
+| 1 | road | no traffic, no event | 80% |
+| 2 | traffic | the tier's traffic, no event | 80% |
+| 3 | obstacle_beside | broken-down car in another lane | 70% |
+| 4 | obstacle_ahead | broken-down car in the ego's lane | 70% |
+| 5 | lead_brake | braking lead vehicle | 70% |
+| 6 | cut_in | cut-in (T2 and T3 scenes; T1 has none) | 70% |
+| 7 | full | the scene distribution of validation and qualification | none |
+
+- **Mix:** 70% of episodes come from the current lesson and 30% from earlier ones.
+- **Gate:** training moves on when the driver succeeded in the gate's share of its last 400 episodes of the current lesson. Success is measured in training, with action noise.
+- **Difficulty:** every lesson uses the full parameter ranges; the step-count schedule is not used.
+- **Validation** (200 scenes as T1, T2 and T3) runs in the last lesson only. Before that, `driver_last.zip` is saved every chunk for `scripts.watch_driver`.
+- **Stop rules:** the session ends when a lesson is not passed within 20 chunks ("stalled"), or when the best validation mean is 10 validations old ("plateau"). `--no-stop` turns both off.
+- **State** is kept in `runs/driver/<name>/curriculum.json`; the same command resumes.
+
+**Criteria declared before the run:** the gates and the two patience values, recorded in `config.json`. They replace the 3M-step pilot criteria: the run is judged lesson by lesson, by the script.
+
+**Measured ranking under `progress_pass`** (6 scenes, discounted): brake −29.9, slow beginner −0.0, fast beginner −2.3, creep −5.7, shy −18.1, blind +62.0, reckless +43.8, d17 +71.6. The order is the same as under `progress_stall`.
+
+**Verification:**
+- 93 tests pass. New tests cover the steering limit (training environment and driver file), the passing hint (d17 earns 2–8 points for its lane change, waiting earns nothing), each lesson's scenes, the gate and the stop rules.
+- `scripts/train_rl.py --name rl4v --check` passed a lesson gate, validated and saved. A random policy's mean steering change was 0.09 per step, under the 0.1 limit.
+
+**Not verified:** learning. Whether each gate can be reached is unknown until rl4 runs. Several changes are made at once, so rl4's result cannot be attributed to one of them; the per-lesson log shows where it stalls.
+
+**Caveat on "pure":** the lessons and the passing hint use the simulator's knowledge of the scene (which lane is blocked, which kind of scene to draw). The driver still learns by trial and error, without a teacher's actions.
+
+**Command for rl4** (started by the author): `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl4 --hours 200`
+
+rl1–rl3 stay reproducible with `--curriculum steps --steer-rate 0 --reward <rl1 | progress | progress_stall>`.

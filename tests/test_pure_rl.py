@@ -83,3 +83,85 @@ def test_curriculum_makes_scenes_easier_and_leaves_full_difficulty_unchanged():
     others = [i for i, n in enumerate(names) if n not in ("traffic_density", "event_intensity", "event_ahead",
                                                            "event_rel_speed_mps")]
     assert np.array_equal(easy[others], theta[others])
+
+
+def test_pure_rl_driver_file_applies_its_steering_rate_limit(tmp_path):
+    """A driver file saved with a steering rate limit moves its steering at most that far per step, from 0 at the
+    start of every episode, and leaves the throttle alone; a file without one (rl1-rl3) passes steering through."""
+    from avtest.policy import PureRLModel, load_policy, slew
+    from avtest.tactical import END_TO_END, stamp_controller
+    assert slew(0.0, 0.5, 0.1) == pytest.approx(0.1) and slew(0.1, -1.0, 0.1) == pytest.approx(0.0)
+    assert slew(0.3, 0.35, 0.1) == pytest.approx(0.35) and slew(0.3, -0.9, None) == pytest.approx(-0.9)
+    assert slew(0.95, 3.0, 0.1) == pytest.approx(1.0)                 # the target is clipped to full lock first
+    ppo, rms, unlimited = tiny_driver(tmp_path, END_TO_END)
+    path = tmp_path / "limited.zip"
+    PureRLModel.save(ppo, rms, 10.0, 1e-8, 813, path, steer_rate=0.1)
+    stamp_controller(path, END_TO_END)
+    assert load_policy(unlimited).steer_rate is None
+    model = load_policy(path)
+    assert model.steer_rate == 0.1
+
+    class Scripted:                                  # a policy that asks for these steering targets
+        def __init__(self, targets): self.targets = list(targets)
+        def predict(self, x, deterministic=True): return np.array([self.targets.pop(0), 0.7], np.float32), None
+
+    targets = [0.8, 0.8, -0.9, -0.9, -0.9, 0.05]
+    obs = np.zeros(813, np.float32)
+    for _ in range(2):                               # two episodes: the limit starts from 0 in each
+        model.ppo = Scripted(targets)
+        model.reset()
+        applied = [model.predict(obs)[0] for _ in targets]
+        assert np.allclose([a[0] for a in applied], [0.1, 0.2, 0.1, 0.0, -0.1, 0.0], atol=1e-6)
+        assert all(a[1] == pytest.approx(0.7) for a in applied)
+
+
+def test_each_lesson_draws_its_own_kind_of_scene():
+    from avtest.pure_rl import LESSONS, lesson_scene
+    rng = np.random.default_rng(0)
+    tiers, weights = ("T1", "T2", "T3"), np.full(3, 1 / 3)
+    for lesson in LESSONS:
+        for _ in range(40):
+            scene, events, tier = lesson_scene(rng, lesson, tiers, weights)
+            v = scene.values
+            assert scene.tier == tier and events == (lesson not in ("road", "traffic"))
+            if lesson == "road":
+                assert v["traffic_density"] == 0.0
+            elif lesson == "obstacle_beside":
+                assert v["event"] == "obstacle" and v["event_lane"] in ("left", "right")
+            elif lesson == "obstacle_ahead":
+                assert v["event"] == "obstacle" and v["event_lane"] == "same"
+            elif lesson == "lead_brake":
+                assert v["event"] == "lead_brake"
+            elif lesson == "cut_in":
+                assert v["event"] == "cut_in" and tier in ("T2", "T3")
+    # T1 has no cut-in: trained on T1 alone, the cut-in lesson's scenes are T1's own
+    scene, events, tier = lesson_scene(rng, "cut_in", ("T1",), np.ones(1))
+    assert events and tier == "T1" and scene.values["event"] in ("lead_brake", "obstacle")
+    with pytest.raises(ValueError):
+        lesson_scene(rng, "parking", tiers, weights)
+
+
+def test_lesson_gate_passes_on_the_success_share_of_the_current_lessons_last_episodes():
+    from scripts.train_rl import LessonGate
+    gate = LessonGate("road", {"road": 0.75, "traffic": 0.5}, window=4)
+    assert gate.record("road", True) is None and gate.record("road", False) is None
+    assert gate.record("traffic", True) is None             # a review episode of another lesson does not count
+    assert gate.record("road", True) is None and gate.share == pytest.approx(2 / 3)
+    assert gate.record("road", False) is None               # T F T F: 2 of 4, below the gate
+    assert gate.record("road", True) is None                # F T F T
+    assert gate.record("road", True) == "traffic"           # T F T T: 3 of 4
+    assert gate.lesson == "traffic" and gate.share is None  # the next lesson starts with an empty window
+    assert [gate.record("traffic", s) for s in (True, False, False, True)] == [None, None, None, "obstacle_beside"]
+    assert gate.record("obstacle_beside", True) is None     # no gate for it here: it stays
+
+
+def test_a_lessons_run_ends_by_itself_on_a_stalled_lesson_or_a_validation_plateau():
+    from scripts.train_rl import DEFAULTS, stop_reason
+    cfg = dict(DEFAULTS, lesson_patience=3, val_patience=2)
+    rows = lambda vals: [{"val_all_success": v} for v in vals] + [{"steps": 1}]
+    assert stop_reason(None, 99, [], cfg) is None                              # --curriculum steps: never
+    assert stop_reason("road", 2, [], cfg) is None and "stalled" in stop_reason("road", 3, [], cfg)
+    assert stop_reason("full", 50, [], cfg) is None                            # the last lesson cannot stall
+    assert stop_reason("full", 50, rows([0.1, 0.2, 0.15]), cfg) is None        # the best is 1 validation old
+    assert "plateau" in stop_reason("full", 50, rows([0.1, 0.2, 0.15, 0.2]), cfg)   # a tie is not an improvement
+    assert stop_reason("full", 50, rows([0.1, 0.2, 0.15, 0.25]), cfg) is None
