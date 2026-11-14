@@ -98,8 +98,8 @@ def returns(reward: str, scenes: int = 6, difficulty: float = 0.3) -> dict:
     return out
 
 
-def test_progress_pass_reward_makes_driving_pay_for_a_beginner_and_keeps_careful_driving_best():
-    r = returns("progress_pass")
+def test_progress_go_reward_makes_driving_pay_for_a_beginner_and_keeps_careful_driving_best():
+    r = returns("progress_go")
     disc = {k: v[0] for k, v in r.items()}
     total = {k: v[1] for k, v in r.items()}
     # a beginner gains by driving rather than braking (rl1's reward: the opposite)
@@ -188,3 +188,20 @@ def test_passing_hint_pays_for_moving_to_the_free_lane_and_nothing_for_waiting()
     hint = totals["progress_pass"][0] - totals["progress_stall"][0]
     assert 2.0 < hint < 8.0, totals
     assert abs(totals["progress_pass"][1] - totals["progress_stall"][1]) < 0.5, totals
+
+
+def test_holding_the_brake_on_a_clear_path_costs_more_than_releasing_it():
+    """progress_go: standing still with a clear path costs STALL_COST per step with the brake released and twice
+    that with it fully applied, so releasing the brake pays at once (rl4 stood still with the brake held)."""
+    env = PureRLEnv(reward="progress_go")
+    scene = obstacle_ahead_scene()
+    try:
+        held, _, outcome = drive(env, scene, lambda ego: -1.0)
+        released, _, _ = drive(env, scene, lambda ego: 0.0)
+        half, _, _ = drive(env, scene, lambda ego: -0.5)
+        assert outcome == "stuck"
+        assert np.allclose(held[:-1], -2 * STALL_COST, atol=0.02), held[:5]
+        assert np.allclose(released[:-1], -STALL_COST, atol=0.02), released[:5]
+        assert np.allclose(half[:-1], -1.5 * STALL_COST, atol=0.02), half[:5]
+    finally:
+        env.close()

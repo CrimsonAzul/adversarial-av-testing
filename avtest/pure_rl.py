@@ -6,7 +6,12 @@ The network sees what d17 sees, the 813 sensor values with the lane model and th
 rl4 the steering moves at most ``steer_rate`` per step (avtest.policy.slew), in training and in the driver file.
 
 Rewards (``reward``); all give +20 for arriving and -30 for being stuck or timing out:
-- ``"progress_pass"`` (from rl4): ``"progress_stall"`` plus a hint for passing a blocked lane. While a stopped
+- ``"progress_go"`` (from rl5): ``"progress_pass"`` with a standstill cost that grows with brake pressure:
+  0.3 per step with the brake released, up to 0.6 with it fully applied. Every run so far ended many episodes
+  standing still with a clear path and the brake held (rl4: 21 of 116 traffic-lesson replays, with and without
+  action noise). With a flat cost, braking a little less changes nothing, so PPO gets no direction out of the
+  stop; here every bit of brake released pays at once, until the car rolls and progress pays.
+- ``"progress_pass"`` (rl4): ``"progress_stall"`` plus a hint for passing a blocked lane. While a stopped
   vehicle or object blocks the ego's lane within 60 m along the route and a neighbouring lane is free
   (``free_lane``), every metre moved sideways towards that lane pays 3 points (PASS_POINTS_PER_M) and every metre
   moved back costs 3, so dithering earns nothing and a completed change earns about 5. rl2 and rl3 never passed an
@@ -50,7 +55,7 @@ from . import scenario as sc, seeds
 from .policy import FrameHistory, slew
 from .sim import E2E_OBS_DIM, FAILURE_PENALTY, STUCK_WINDOW, AVTestEnv, sensor_config
 
-REWARDS = ("progress_pass", "progress_stall", "progress", "rl1")
+REWARDS = ("progress_go", "progress_pass", "progress_stall", "progress", "rl1")
 PROGRESS_POINTS_PER_M = 1.0
 PROGRESS_CAP_KMH = 60.0       # the road's cruise speed (the 60 km/h SUT and references)
 CRASH_PENALTY = 10.0          # collision or off-road; stuck and timeout keep sim.FAILURE_PENALTY (30)
@@ -63,15 +68,17 @@ LESSONS = ("road", "traffic", "obstacle_beside", "obstacle_ahead", "lead_brake",
 LESSON_REVIEW = 0.3           # share of episodes drawn from earlier lessons
 
 
-def stall_cost(vehicle) -> float:
+def stall_cost(vehicle, brake: float = 0.0) -> float:
     """STALL_COST when the ego stands still with nothing in its path within STALL_CLEAR_M along its route, else 0.
     The path test is the emergency-braking layer's (tactical.TacticalController.time_to_collision): an object
     counts if it overlaps the ego's footprint, measured along the ego's route, so on a curve an object in the lane
-    ahead counts and one in the next lane does not."""
+    ahead counts and one in the next lane does not. ``brake`` (0 to 1, the brake pressure applied; reward
+    "progress_go") raises the cost to STALL_COST * (1 + brake)."""
     if vehicle.speed_km_h >= STALL_KMH:
         return 0.0
     from .tactical import TacticalController
-    return STALL_COST if TacticalController.time_to_collision(vehicle, STALL_CLEAR_M)[1] == float("inf") else 0.0
+    clear = TacticalController.time_to_collision(vehicle, STALL_CLEAR_M)[1] == float("inf")
+    return STALL_COST * (1.0 + float(np.clip(brake, 0.0, 1.0))) if clear else 0.0
 
 
 def free_lane(vehicle):
@@ -143,7 +150,7 @@ class PureRLEnv(gym.Env):
     steering per step, for the training log."""
 
     def __init__(self, tiers: tuple = ("T1", "T2", "T3"), weights: tuple | None = None, seed: int = 0,
-                 reward: str = "progress_pass", steer_rate: float | None = None):
+                 reward: str = "progress_go", steer_rate: float | None = None):
         super().__init__()
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}")
@@ -216,15 +223,15 @@ class PureRLEnv(gym.Env):
             self.last_outcome = info["outcome"]
             keep.update(event=self.env.scenario.values["event"] if self.env.events else "none",
                         lesson=self.episode_lesson, steer_change=self.steer_change / self.steps)
-            if self.reward == "progress_pass":      # a timeout is a failure, not a cut-off: no value beyond it
+            if self.reward in ("progress_go", "progress_pass"):     # a timeout is a failure, not a cut-off
                 terminated, truncated = True, False
         elif self.reward != "rl1":
             speed = self.env.agent.speed_km_h
             if speed > PROGRESS_CAP_KMH:
                 reward *= PROGRESS_CAP_KMH / speed
             if self.reward != "progress":
-                reward -= stall_cost(self.env.agent)
-            if self.reward == "progress_pass":
+                reward -= stall_cost(self.env.agent, -float(action[1]) if self.reward == "progress_go" else 0.0)
+            if self.reward in ("progress_go", "progress_pass"):
                 reward += self.pass_hint()
         return self.history(obs), reward, terminated, truncated, keep
 
@@ -232,7 +239,7 @@ class PureRLEnv(gym.Env):
         self.env.close()
 
 
-def env_fn(tiers: tuple, weights: tuple | None, seed: int, reward: str = "progress_pass",
+def env_fn(tiers: tuple, weights: tuple | None, seed: int, reward: str = "progress_go",
            steer_rate: float | None = None):
     def make():
         import torch  # noqa: F401  (before MetaDrive)

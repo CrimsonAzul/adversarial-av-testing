@@ -9,7 +9,8 @@ MetaDrive directly; its steering moves at most ``steer_rate`` (0.1 of full lock)
 driver file. The reward is avtest.pure_rl's "progress_pass" reward: 1 point per metre along the route, counted up to
 60 km/h, -10 for a collision or leaving the road, -0.3 per step of standing still with nothing in the path within
 25 m, 3 points per metre moved sideways towards a free lane while the ego's lane is blocked, +20 for arriving, -30
-for stuck or timeout.
+for stuck or timeout; from rl5 ("progress_go") the standstill cost grows to 0.6 with the brake fully applied.
+--tiers picks the tiers to train on (rl5: T1 alone, the tier d17 is qualified on).
 
 The driver is taught in lessons (avtest.pure_rl.LESSONS), each a kind of training scene: the road alone, then
 traffic, an obstacle in another lane, an obstacle in its own lane, a braking lead vehicle, a cut-in, and last the full
@@ -28,8 +29,8 @@ Every chunk (1M steps) the run is saved (model_last.zip, vecnormalize_last.pkl, 
 for scripts.watch_driver) and logged (train_log.jsonl: training episode outcomes, also per lesson and per event, the
 mean steering change per step, PPO diagnostics). In the last lesson, every ``val_every`` chunks the driver is saved as
 checkpoints/steps_<n>.zip, validated exactly as d17 was (the 200-scene validation panel as T2, T1 and T3;
-avtest.progress) with showcase recordings, and model_best.zip keeps the checkpoint with the best mean of the three
-tiers.
+avtest.progress) with showcase recordings, and model_best.zip keeps the checkpoint with the best mean over the
+tiers it trains on.
 
 A session ends after --hours at a chunk boundary, when runs/driver/<name>/PAUSE exists, or by itself (stop_reason;
 --no-stop turns this off): when a lesson is not passed within ``lesson_patience`` chunks, or when the best validation
@@ -53,7 +54,7 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "lr_decay_steps": 100_000_000, "n_steps": 1024, "batch_size": 1024, "n_epochs": 5, "gamma": 0.99,
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
-            "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_pass",
+            "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_go",
             "steer_rate": 0.1, "curriculum": "lessons", "first_lesson": LESSONS[0],
             "lesson_gates": {"road": 0.8, "traffic": 0.8, "obstacle_beside": 0.7, "obstacle_ahead": 0.7,
                              "lead_brake": 0.7, "cut_in": 0.7},
@@ -61,6 +62,7 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
 LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience", "val_patience")
 # settings of runs whose config.json predates a key (rl1-rl3)
 LEGACY = {"reward": "rl1", "steer_rate": None, "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
+VAL_KEY = {"T1": "val_t1_success", "T2": "val_success", "T3": "val_t3_success"}
 PPO_KEYS = ("n_steps", "batch_size", "n_epochs", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
             "max_grad_norm", "target_kl")
 
@@ -163,9 +165,11 @@ def main() -> None:
     p.add_argument("--envs", type=int, default=DEFAULTS["envs"])
     p.add_argument("--check", action="store_true", help="tiny run through every step (2 chunks), then exits")
     p.add_argument("--until", type=int, default=None, help="stop once this many steps are done (default: no limit)")
-    p.add_argument("--reward", choices=("progress_pass", "progress_stall", "progress", "rl1"),
+    p.add_argument("--reward", choices=("progress_go", "progress_pass", "progress_stall", "progress", "rl1"),
                    default=DEFAULTS["reward"],
-                   help="training reward (avtest.pure_rl); the others are kept to reproduce rl3, rl2 and rl1")
+                   help="training reward (avtest.pure_rl); the others are kept to reproduce rl4, rl3, rl2 and rl1")
+    p.add_argument("--tiers", nargs="+", choices=("T1", "T2", "T3"), default=DEFAULTS["tiers"],
+                   help="tiers to train on, in equal shares; the best checkpoint is chosen on these tiers")
     p.add_argument("--steer-rate", type=float, default=DEFAULTS["steer_rate"],
                    help="largest steering change per step, of full lock; 0 for no limit (rl1-rl3)")
     p.add_argument("--curriculum", choices=("lessons", "steps"), default=DEFAULTS["curriculum"],
@@ -181,7 +185,7 @@ def main() -> None:
     from scripts.train_driver import make_monitor, ppo_diagnostics
 
     cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
-               curriculum=args.curriculum)
+               curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)))
     lessons = cfg["curriculum"] == "lessons"
     if not lessons:
         cfg.update({k: None for k in LESSON_KEYS})
@@ -286,8 +290,7 @@ def main() -> None:
                 report = progress.checkpoint_report(checkpoint, out, label, workers=cfg["val_workers"],
                                                     panel=cfg["val_panel"], tier=progress.TIER,
                                                     t1_panel=cfg["val_panel"], t3_panel=cfg["val_panel"])
-                report["val_all_success"] = float(np.mean([report["val_t1_success"], report["val_success"],
-                                                           report["val_t3_success"]]))
+                report["val_all_success"] = float(np.mean([report[VAL_KEY[t]] for t in cfg["tiers"]]))
                 row.update(report)
                 if report["val_all_success"] > best:
                     best = report["val_all_success"]

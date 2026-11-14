@@ -2238,3 +2238,50 @@ Probe scripts (`probe_crash.py`, `analyse_crash.py`, `trace_rl3.py`, `chatter.py
 **Command for rl4** (started by the author): `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl4 --hours 200`
 
 rl1–rl3 stay reproducible with `--curriculum steps --steer-rate 0 --reward <rl1 | progress | progress_stall>`.
+
+## 2026-11-14 — rl4 held at the traffic lesson; diagnosis; rl5 (T1 first, standstill cost by brake pressure)
+
+**rl4** (started by the author on 2026-11-13; lessons, `progress_pass`, T1–T3):
+- The road lesson was passed at 607,704 steps.
+- The traffic lesson has not been passed in 19 chunks (19M steps). Its window success went 49% → 66% in the first two chunks, then stayed at 57–68%; the author reported 73% at about 12:30 (gate 80%).
+- Chunk 19, traffic episodes: success 67%, stuck 19%, off-road 14%, collisions 0%.
+- The mean steering change is 0.098 per step in every chunk, so the 0.1 limit is reached on almost every step.
+
+**Diagnosis** (12:40–12:50). rl4's latest saved policy was replayed in the traffic lesson: 90 episodes without action noise and 90 with it, about a third of them road review.
+
+| | Road, no noise | Road, noise | Traffic, no noise | Traffic, noise |
+|---|---|---|---|---|
+| Episodes | 32 | 32 | 58 | 58 |
+| Success | 91% | 91% | 74% | 71% |
+| Stuck | 0% | 0% | 16% | 21% |
+| Off-road | 9% | 9% | 9% | 9% |
+| Success on T1 | 9/9 | 9/9 | 17/18 | 16/18 |
+| Success on T2 | 12/13 | 13/13 | 16/20 | 16/20 |
+| Success on T3 | 8/10 | 7/10 | 10/20 | 9/20 |
+
+- **Action noise is not the cause:** results with and without it are the same.
+- **T3 holds the lesson back:** half of its traffic scenes fail. T1 is at about 90%.
+- **Stuck** (21 of the 116 traffic episodes, all on T2 or T3):
+  - in 19, rl4 paid the standstill cost for more than 80% of its last 10 s;
+  - in 16, nothing was in its path within 60 m;
+  - 4 never left the start, and most of the others stopped on the first block or a ramp.
+- **Steering:** the change per step is 0.098 without noise too. The policy still asks for alternating steering, and the limit turns it into a dither of 0.1. Not changed.
+- **Not determined:** what rl4 stops for. MetaDrive's traffic is in "Trigger" mode: a block's vehicles stand still until the ego reaches the road before that block. Stationary vehicles ahead may be the trigger for the stop; this was not traced.
+
+**Why the stop persists (reasoning, not measured).** With the brake held and a flat standstill cost, braking a little less changes nothing: the car still stands and pays the same. PPO gets no direction out of the stop. rl2, rl3 and rl4 all show it.
+
+**Changes for rl5:**
+- **Reward `progress_go`:** `progress_pass` with a standstill cost that grows with brake pressure: 0.3 per step with the brake released, 0.6 fully applied. Releasing the brake pays at once, until the car rolls and progress pays.
+- **`--tiers`:** rl5 trains on T1 alone. T1 is the tier d17 is qualified on, and rl4 already drives its traffic scenes at about 90%; the unknown is the obstacle lessons, which rl4 never reached. The best checkpoint is now chosen on the tiers trained. Qualification still tries T3, then T2, then T1; a T1-trained driver can only pass T1.
+- With T1 alone, the cut-in lesson draws T1's own scenes (T1 has no cut-in).
+
+**Verification:**
+- The 14 pure-RL tests pass, including the driver ranking under `progress_go` and a new test: standing still with a clear path costs 0.3, 0.45 and 0.6 per step with the brake released, half and fully applied.
+- `scripts/train_rl.py --name rl5v --tiers T1 --check` passes.
+- The full suite was not rerun; only `avtest/pure_rl.py`, `scripts/train_rl.py` and the reward test changed since the 93-test run.
+
+**Not verified:** that the new cost removes the stop, and that the obstacle lessons can be learned.
+
+**Command for rl5** (started by the author): `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl5 --tiers T1 --hours 200`
+
+rl4 resumes with `--reward progress_pass` added to its command.
