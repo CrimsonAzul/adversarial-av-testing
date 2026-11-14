@@ -30,7 +30,8 @@ class SUTDriver:
         # end-to-end driver records END_TO_END and has none: its steering and throttle go to the simulator unchanged
         self.controller_settings = controller_for_model(model_path, self.obs_size)
         self.end_to_end = bool(self.controller_settings.get("end_to_end"))
-        if self.end_to_end != isinstance(self.model, (EndToEndModel, PureRLModel)):
+        # a PureRLModel drives either way: end to end (rl1-rl5) or through a controller (from rl6)
+        if not isinstance(self.model, PureRLModel) and self.end_to_end != isinstance(self.model, EndToEndModel):
             raise ValueError(f"{model_path}: model type and recorded controller {self.controller_settings} disagree")
         self.controller = None if self.end_to_end else TacticalController(**self.controller_settings)
 
@@ -40,9 +41,9 @@ class SUTDriver:
         return int(self.model.observation_space.shape[0])
 
     def start(self, env):
-        if self.end_to_end:
+        if hasattr(self.model, "history"):
             self.model.reset()                         # its frame history belongs to one episode
-        else:
+        if self.controller is not None:
             self.controller.reset()
 
     def act(self, env, obs):

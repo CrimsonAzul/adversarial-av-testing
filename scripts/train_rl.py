@@ -12,6 +12,11 @@ driver file. The reward is avtest.pure_rl's "progress_pass" reward: 1 point per 
 for stuck or timeout; from rl5 ("progress_go") the standstill cost grows to 0.6 with the brake fully applied.
 --tiers picks the tiers to train on (rl5: T1 alone, the tier d17 is qualified on).
 
+From rl6 the policy decides and a controller steers (--controller, default "yield": the imitation driver d13's
+controller with lane keeping, emergency braking and lane-change guards): its outputs are a lane command and
+throttle/brake, and the driver file records the controller, so SUTDriver drives it as it drove d8-d13.
+--controller none gives rl1-rl5's end-to-end driver, which steers itself.
+
 The driver is taught in lessons (avtest.pure_rl.LESSONS), each a kind of training scene: the road alone, then
 traffic, an obstacle in another lane, an obstacle in its own lane, a braking lead vehicle, a cut-in, and last the full
 scene distribution it is validated and qualified on. 70% of episodes come from the current lesson and 30% from earlier
@@ -55,14 +60,15 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
             "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_go",
-            "steer_rate": 0.1, "curriculum": "lessons", "first_lesson": LESSONS[0],
+            "steer_rate": None, "controller": "yield", "curriculum": "lessons", "first_lesson": LESSONS[0],
             "lesson_gates": {"road": 0.8, "traffic": 0.8, "obstacle_beside": 0.7, "obstacle_ahead": 0.7,
                              "lead_brake": 0.7, "cut_in": 0.7},
             "lesson_window": 400, "lesson_patience": 20, "val_patience": 10}
 LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience", "val_patience")
 # settings of runs whose config.json predates a key (rl1-rl3)
-LEGACY = {"reward": "rl1", "steer_rate": None, "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
+LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
 VAL_KEY = {"T1": "val_t1_success", "T2": "val_success", "T3": "val_t3_success"}
+CONTROLLERS = ("yield", "guard", "aeb", "plain", "none")
 PPO_KEYS = ("n_steps", "batch_size", "n_epochs", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
             "max_grad_norm", "target_kl")
 
@@ -148,14 +154,21 @@ def saved_steps(path) -> int:
         return int(json.loads(z.read("data"))["num_timesteps"])
 
 
-def save_driver(model, venv, path, steer_rate: float | None) -> None:
-    """The policy as a driver file (avtest.policy.PureRLModel) recording its steering rate limit and that no
-    controller acts on it."""
+def controller_settings(name: str) -> dict | None:
+    """The TacticalController settings of --controller ``name``; None for "none" (end to end)."""
+    from avtest import tactical
+    return {"yield": tactical.YIELD_CONTROLLER, "guard": tactical.GUARD_CONTROLLER, "aeb": tactical.AEB_CONTROLLER,
+            "plain": tactical.SUT_CONTROLLER, "none": None}[name]
+
+
+def save_driver(model, venv, path, steer_rate: float | None, controller: str = "none") -> None:
+    """The policy as a driver file (avtest.policy.PureRLModel) recording its steering rate limit and the controller
+    it was trained with (or that none acts on it)."""
     from avtest.policy import PureRLModel
     from avtest.sim import E2E_OBS_DIM
     from avtest.tactical import END_TO_END, stamp_controller
     PureRLModel.save(model, venv.obs_rms, venv.clip_obs, venv.epsilon, E2E_OBS_DIM, path, steer_rate)
-    stamp_controller(path, END_TO_END)
+    stamp_controller(path, controller_settings(controller) or END_TO_END)
 
 
 def main() -> None:
@@ -170,8 +183,10 @@ def main() -> None:
                    help="training reward (avtest.pure_rl); the others are kept to reproduce rl4, rl3, rl2 and rl1")
     p.add_argument("--tiers", nargs="+", choices=("T1", "T2", "T3"), default=DEFAULTS["tiers"],
                    help="tiers to train on, in equal shares; the best checkpoint is chosen on these tiers")
-    p.add_argument("--steer-rate", type=float, default=DEFAULTS["steer_rate"],
-                   help="largest steering change per step, of full lock; 0 for no limit (rl1-rl3)")
+    p.add_argument("--steer-rate", type=float, default=0.0,
+                   help="end to end only: largest steering change per step, of full lock (rl4, rl5: 0.1); 0: no limit")
+    p.add_argument("--controller", choices=CONTROLLERS, default=DEFAULTS["controller"],
+                   help="controller that steers on the policy's lane command; none: the policy steers (rl1-rl5)")
     p.add_argument("--curriculum", choices=("lessons", "steps"), default=DEFAULTS["curriculum"],
                    help="lessons with gates, or rl1-rl3's difficulty schedule by step count")
     p.add_argument("--no-stop", action="store_true", help="do not end the session on a stalled lesson or a plateau")
@@ -185,7 +200,10 @@ def main() -> None:
     from scripts.train_driver import make_monitor, ppo_diagnostics
 
     cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
-               curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)))
+               curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)),
+               controller=args.controller)
+    if cfg["controller"] != "none" and cfg["steer_rate"] is not None:
+        raise SystemExit("--steer-rate applies to --controller none only")
     lessons = cfg["curriculum"] == "lessons"
     if not lessons:
         cfg.update({k: None for k in LESSON_KEYS})
@@ -224,7 +242,7 @@ def main() -> None:
         reproducible from the step count."""
         return VecMonitor(SubprocVecEnv([env_fn(tuple(cfg["tiers"]), tuple(cfg["tier_weights"]),
                                                 cfg["seed"] + 1000 * i + steps // 1000, cfg["reward"],
-                                                cfg["steer_rate"])
+                                                cfg["steer_rate"], controller_settings(cfg["controller"]))
                                          for i in range(cfg["envs"])], start_method="spawn"))
 
     venv = simulators(resume_steps)
@@ -265,7 +283,7 @@ def main() -> None:
             train_s = time.time() - t0
             model.save(out / "model_last.zip")
             venv.save(str(out / "vecnormalize_last.pkl"))
-            save_driver(model, venv, out / "driver_last.zip", cfg["steer_rate"])
+            save_driver(model, venv, out / "driver_last.zip", cfg["steer_rate"], cfg["controller"])
             if monitor.stopped:
                 print(f"STOP: saved at {model.num_timesteps:,} steps; continue with the same command", flush=True)
                 break
@@ -283,7 +301,7 @@ def main() -> None:
                 label = f"steps_{done:010d}"
                 (out / "checkpoints").mkdir(exist_ok=True)
                 checkpoint = out / "checkpoints" / f"{label}.zip"
-                save_driver(model, venv, checkpoint, cfg["steer_rate"])
+                save_driver(model, venv, checkpoint, cfg["steer_rate"], cfg["controller"])
                 # the training simulators are closed while validation runs its own (about 350 MB each), then
                 # replaced by fresh ones; PPO starts new episodes on them
                 venv.venv.close()

@@ -63,12 +63,17 @@ def test_pure_rl_driver_file_drives_like_the_trained_policy(tmp_path):
     assert all(np.array_equal(a, driver.act(None, o)) for a, o in zip(first, obs))
 
 
-def test_pure_rl_driver_refuses_a_controller(tmp_path):
+def test_pure_rl_driver_file_with_a_controller_drives_through_it(tmp_path):
+    """From rl6 the file records the controller the policy was trained with; SUTDriver then sends the policy's
+    (lane command, throttle) through that controller, and resets both at the start of an episode."""
     from avtest.drivers import SUTDriver
-    from avtest.tactical import SUT_CONTROLLER
-    _, _, path = tiny_driver(tmp_path, SUT_CONTROLLER)
-    with pytest.raises(ValueError):
-        SUTDriver(path)
+    from avtest.tactical import YIELD_CONTROLLER
+    _, _, path = tiny_driver(tmp_path, YIELD_CONTROLLER)
+    driver = SUTDriver(path)
+    assert not driver.end_to_end and driver.controller is not None and driver.controller_settings == YIELD_CONTROLLER
+    driver.model.history(np.zeros(813, np.float32))
+    driver.start(None)
+    assert driver.model.history.frames == []
 
 
 def test_curriculum_makes_scenes_easier_and_leaves_full_difficulty_unchanged():

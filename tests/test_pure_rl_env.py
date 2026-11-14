@@ -79,3 +79,24 @@ def test_lessons_leave_out_the_event_and_traffic_and_name_themselves_in_the_epis
         assert env.episode_lesson is None and env.env.engine.managers["event_manager"].npc is not None
     finally:
         env.close()
+
+
+def test_with_a_controller_the_action_is_a_lane_command_and_the_controller_steers():
+    """rl6's architecture: commanding a lane change moves the car one lane over and keeps it on the road, and
+    "keep" with throttle holds the lane, whatever the policy's first output does from step to step."""
+    from avtest.tactical import YIELD_CONTROLLER
+    env = PureRLEnv(("T1",), None, seed=4, controller=YIELD_CONTROLLER)
+    try:
+        env.set_lesson("road")
+        env.reset()
+        lanes, info = [], {}
+        for k in range(160):                       # keep, then one side for 4 s, then the other
+            command = 0.0 if k < 40 else (1.0 if k < 80 else -1.0)
+            _, _, term, trunc, info = env.step(np.array([command, 0.4]))
+            lanes.append(env.env.agent.lane_index[2])
+            if term or trunc:
+                break
+        assert len(set(lanes[:40])) == 1 and len(set(lanes)) >= 2, lanes
+        assert info.get("outcome") in (None, "success"), info
+    finally:
+        env.close()

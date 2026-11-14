@@ -37,6 +37,12 @@ Rewards (``reward``); all give +20 for arriving and -30 for being stuck or timin
   under gamma 0.99, braking until "stuck" at 10 s (discounted -11) beats any beginner who drives and leaves the
   road within seconds (-13 to -21), and rl1 braked for 22M steps.
 
+Architecture from rl6 (``controller``): the network decides and a controller steers. Its two outputs are a lane
+command (left / keep / right of the current lane) and throttle/brake, and avtest.tactical.TacticalController turns
+them into steering and throttle, as for the imitation drivers d8-d13 (LOG.md, 2026-11-01: steering copied by a
+network weaved off the road; with the controller off-road fell from 40% to 0-1%). rl1-rl5 steered themselves and
+never got past steering: their policies commanded full lock left and right in alternation (LOG.md, 2026-11-14).
+
 Lessons (``LESSONS``, from rl4; scripts.train_rl moves through them): "road" has no traffic and no event;
 "traffic" adds the tier's traffic; "obstacle_beside" a broken-down car in another lane; "obstacle_ahead" one in the
 ego's lane; "lead_brake" and "cut_in" those events; "full" is the scene distribution of validation and
@@ -150,11 +156,15 @@ class PureRLEnv(gym.Env):
     steering per step, for the training log."""
 
     def __init__(self, tiers: tuple = ("T1", "T2", "T3"), weights: tuple | None = None, seed: int = 0,
-                 reward: str = "progress_go", steer_rate: float | None = None):
+                 reward: str = "progress_go", steer_rate: float | None = None, controller: dict | None = None):
         super().__init__()
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}")
         self.tiers, self.reward, self.steer_rate = tuple(tiers), reward, steer_rate
+        self.controller = None          # TacticalController settings: actions are then (lane command, throttle)
+        if controller is not None:
+            from .tactical import TacticalController
+            self.controller = TacticalController(**controller)
         self.weights = np.full(len(self.tiers), 1 / len(self.tiers)) if weights is None else \
             np.asarray(weights, dtype=float) / np.sum(weights)
         self.rng, self.difficulty = np.random.default_rng(seed), 1.0
@@ -195,6 +205,8 @@ class PureRLEnv(gym.Env):
         self.env.load(scene)
         obs, info = self.env.reset()
         self.history.reset()
+        if self.controller is not None:
+            self.controller.reset()
         self.steer, self.steer_change, self.steps, self.passing = 0.0, 0.0, 0, None
         return self.history(obs), {"tier": tier}
 
@@ -214,6 +226,8 @@ class PureRLEnv(gym.Env):
 
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float32), -1, 1)
+        if self.controller is not None:
+            action = np.asarray(self.controller.low_level(self.env.agent, action), dtype=np.float32)
         steer = slew(self.steer, action[0], self.steer_rate)
         self.steer_change += abs(steer - self.steer)
         self.steer, self.steps, action[0] = steer, self.steps + 1, steer
@@ -240,8 +254,8 @@ class PureRLEnv(gym.Env):
 
 
 def env_fn(tiers: tuple, weights: tuple | None, seed: int, reward: str = "progress_go",
-           steer_rate: float | None = None):
+           steer_rate: float | None = None, controller: dict | None = None):
     def make():
         import torch  # noqa: F401  (before MetaDrive)
-        return PureRLEnv(tiers, weights, seed, reward, steer_rate)
+        return PureRLEnv(tiers, weights, seed, reward, steer_rate, controller)
     return make

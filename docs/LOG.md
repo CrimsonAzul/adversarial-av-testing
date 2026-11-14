@@ -2285,3 +2285,32 @@ rl1–rl3 stay reproducible with `--curriculum steps --steer-rate 0 --reward <rl
 **Command for rl5** (started by the author): `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl5 --tiers T1 --hours 200`
 
 rl4 resumes with `--reward progress_pass` added to its command.
+
+## 2026-11-14 — rl5 stopped; the policy commands full lock in alternation; rl6: the network decides, a controller steers
+
+**rl5** (T1, `progress_go`; started and stopped by the author, keyboard interrupt after the 4M-step chunk):
+- Road lesson passed at 340,302 steps, traffic lesson at 1,805,904.
+- Obstacle-beside lesson: 0% success in about 8,000 episodes over 2.2M steps. Stuck fell 66% → 36% → 19% by chunk while collisions rose 12% → 28% → 43%, so the brake-pressure cost removed the stop.
+- **Replays without action noise** (36 episodes): 31 collisions. The car stays a full lane from the parked car until about 1 s before the end, then moves 1–2 m towards it and hits it. The passing hint was inactive in almost all.
+- **Step traces of 4 collisions:** the steering command is +1.00 or −1.00 on nearly every step. The 0.1 rate limit averages the flips into a steady angle. Beside the triangle and the parked car, several commands in a row go the same way (applied steering +0.21, +0.41, +0.61), the heading swings 10–23° within a second, and the car turns into the parked car at about 30 km/h.
+- So the rate limit hid the chatter and did not remove it. Reading (not tested): a close object changes many inputs at once, and a policy that steers by alternating extremes has no fine control to absorb it.
+
+**Decision (author):** "redo the architecture, use one that you're most certain will work".
+
+**rl6 architecture** (`--controller`, default `yield`):
+- The network's outputs are a lane command (left / keep / right of the current lane) and throttle/brake.
+- `TacticalController` with `YIELD_CONTROLLER` (d13's) turns them into steering and throttle: lane keeping, emergency braking, lane-change guards.
+- The driver file records the controller, and `SUTDriver` drives it as it drove d8–d13. A `PureRLModel` is now accepted with or without a controller.
+- PPO from random weights, lessons, gates, stop rules and `progress_go` are unchanged. T1 first.
+- **Why:** rl1–rl5 never got past steering. With a lane command, passing an obstacle is one decision that exploration can find. The split is the one that took the imitation drivers' off-road from 40% to 0–1% (2026-11-01), and this controller's teacher scored 99.8% on the T1 development panel (2026-11-05).
+- **What is given up:** the driver is not end to end. It learns by trial and error without a teacher's actions, but rules steer and brake in emergencies. `--controller none` keeps rl1–rl5's end-to-end driver.
+
+**Verification:** 95 tests pass, including two new ones: a driver file with a controller drives through it, and in the training environment a lane command changes lane while "keep" holds it. `scripts/train_rl.py --name rl6v --tiers T1 --check` passes.
+
+**To watch:** in the check, a random policy's mean steering change was 0.45–0.59 per step: it flips the lane command every step while almost standing still. It should fall as the command settles.
+
+**Not verified:** learning with this architecture.
+
+**Command for rl6** (started by the author): `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl6 --tiers T1 --hours 200`
+
+Earlier runs resume with `--controller none` added (rl5: plus `--steer-rate 0.1`; rl4: plus `--steer-rate 0.1 --reward progress_pass`).
