@@ -2348,3 +2348,24 @@ Earlier runs resume with `--controller none` added (rl5: plus `--steer-rate 0.1`
 - **Gates need a reference.** The 80% traffic gate over T1–T3 was set without measuring a reference driver per lesson, and rl4 spent 18M steps below it, held back by T3 scenes. Before a run, drive d17 (or the teacher) through each lesson to see what its gate can be.
 - **Several changes at once** (rl4: five) gave a run whose result cannot be attributed, as its log entry said in advance.
 - **What worked:** traces of single episodes step by step, replays with and without action noise, a check of a suspected loophole before acting on it (refuted for rl3), training logs per lesson and per event, and stop rules that end a run instead of waiting for someone to judge it.
+
+## 2026-11-19 — Why rl6 is held at 50% behind an obstacle in its own lane
+
+rl6's last policy was replayed on 60 episodes of the obstacle_ahead lesson (T1): 30 without action noise, 30 with it. Each step recorded the policy's lane command and throttle, and what the controller did with them.
+
+| | Success | Stuck | Off-road |
+|---|---|---|---|
+| No action noise | 16 | 13 | 1 |
+| With action noise | 15 | 14 | 1 |
+
+**Cause.** In 25 of the 27 stuck episodes, the ego is in the leftmost lane and the policy commands "left" for the whole approach, from about 80 m before the triangle. There is no lane to the left. The controller keeps the current lane when the commanded side does not exist, so the car drives on towards the obstacle.
+- **The controller refused nothing:** the lane-change guard intervened in 0% of steps, and a free lane on the right existed in 100% of them.
+- **The emergency-braking layer** stops the car about 1.5 m behind the triangle and then holds it there: the gap stays below its 1.5 m hold distance, so it brakes fully whenever the car creeps forward. The policy keeps asking for full throttle (median +1.0); the applied throttle is −0.4 on average.
+- **The other 2 stuck episodes** stopped after passing the obstacle.
+
+**Reading.** The policy learned "obstacle ahead → command left". That succeeds whenever the ego is not in the leftmost lane: half of the starts on two-lane roads and two thirds on three-lane roads. This is consistent with the 47–52% plateau; start lanes were not recorded.
+- **Why exploration cannot fix it:** the policy's lane command sits at +1 with an action-noise std of about 0.28, so a command below −0.3 ("right") is about 4.6 standard deviations away and is practically never tried.
+- **Why there is no signal:** the controller's silent fallback to "keep" gives no feedback that the command was impossible.
+- **Why this did not affect d8–d13:** the imitation drivers learned from the teacher's labels, which never asked for a lane that does not exist.
+
+Script: `trace_rl6.py` in the session scratchpad.
