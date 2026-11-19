@@ -2314,3 +2314,37 @@ rl4 resumes with `--reward progress_pass` added to its command.
 **Command for rl6** (started by the author): `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl6 --tiers T1 --hours 200`
 
 Earlier runs resume with `--controller none` added (rl5: plus `--steer-rate 0.1`; rl4: plus `--steer-rate 0.1 --reward progress_pass`).
+
+## 2026-11-15 — rl6 stopped; review of rl1–rl6 (logged 2026-11-19)
+
+**rl6 stopped** (author, "stop it for now, I don't think it's going to improve"): STOP at 12:04; rl6 saved at 10,162,320 steps.
+
+| Lesson | Result |
+|---|---|
+| road | passed at 259,110 steps |
+| traffic | passed at 411,606 steps |
+| obstacle_beside | passed at 4,368,072 steps (rl5: 0% in 2.2M steps) |
+| obstacle_ahead | window success 47–52% in 5 chunks (gate 70%); stuck 40–44%, collisions 2–4%, off-road 3–7% |
+
+- The mean steering change per step fell from 0.16 to 0.04.
+- Training ran at about 150 steps/s, against about 380 for the end-to-end runs. The cause was not measured; the controller's per-step checks are the likely one.
+- **Not diagnosed:** why rl6 stays stuck behind an obstacle in its own lane. It may never command the lane change, or it may command it and the controller hold it back. The emergency-braking layer brakes fully when time to collision is below 2.5 s, so close behind the obstacle it allows only about 2 m/s of closing speed while pulling out.
+
+**Review of rl1–rl6 (2026-11-11 to 2026-11-15).**
+
+| Run | Change | Outcome |
+|---|---|---|
+| rl1 | evaluation reward | braked until "stuck" (reward trap) |
+| rl2 | progress reward | stopped once an event object came into view |
+| rl3 | + standstill cost on a clear path | stopped less; steering chatter; no obstacle passed |
+| rl4 | lessons, steering rate limit, passing hint, terminal timeout | road passed; held at T1–T3 traffic |
+| rl5 | T1 only; standstill cost by brake pressure | traffic passed; 0% beside obstacles, swerved into them |
+| rl6 | the network decides, d13's controller steers | three lessons passed; 50% with an obstacle in its own lane |
+
+**Lessons:**
+- **The project had already learned the fix.** "Don't make the network learn what a classical method does well" was logged for the imitation drivers on 2026-11-01 (steering copied by a network weaved off the road; with the controller, off-road fell from 40% to 0–1%). Pure end-to-end RL re-tested it over five runs and about four days. rl6, which applied it, was the first run to pass an obstacle lesson.
+- **A metric sitting at a constraint is a finding.** rl4's and rl5's mean steering change was 0.098 against a 0.1 limit in every chunk, from the first one. The limit was hiding full-lock commands in alternation, and that was only seen in rl5's step traces.
+- **Fixes aimed at symptoms moved the failure without removing it.** The standstill costs turned stops into collisions (rl3, rl5); the rate limit turned chatter into dither. Each diagnosis was right about the symptom; the cause was the steering, two layers down.
+- **Gates need a reference.** The 80% traffic gate over T1–T3 was set without measuring a reference driver per lesson, and rl4 spent 18M steps below it, held back by T3 scenes. Before a run, drive d17 (or the teacher) through each lesson to see what its gate can be.
+- **Several changes at once** (rl4: five) gave a run whose result cannot be attributed, as its log entry said in advance.
+- **What worked:** traces of single episodes step by step, replays with and without action noise, a check of a suspected loophole before acting on it (refuted for rl3), training logs per lesson and per event, and stop rules that end a run instead of waiting for someone to judge it.
