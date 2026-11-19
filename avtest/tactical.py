@@ -57,6 +57,10 @@ YIELD_PD_CONTROLLER = {**YIELD_CONTROLLER, "integral": False}
 # d19: YIELD_PD_CONTROLLER whose emergency and predictive brakes, once braking, hold until the danger is 1 s past
 # their thresholds (brake_hold; LOG.md, 2026-11-09)
 BRAKE_HOLD_CONTROLLER = {**YIELD_PD_CONTROLLER, "brake_hold": 1.0}
+# rl7 on (pure RL): YIELD_CONTROLLER, and a lane command towards a side with no lane changes to the other side
+# (other_side). rl6 commanded "left" in the leftmost lane, the controller kept the lane, and it stopped behind the
+# obstacle in 25 of its 27 stuck replays (LOG.md, 2026-11-19).
+OTHER_SIDE_CONTROLLER = {**YIELD_CONTROLLER, "other_side": True}
 # From d14 (author's decision, LOG.md 2026-11-05): an end-to-end network (avtest.policy.EndToEndModel) whose steering
 # and throttle go to the simulator unchanged. Recorded in its model file in place of a controller.
 END_TO_END = {"end_to_end": True}
@@ -116,7 +120,7 @@ class TacticalController:
                  aeb_ttc: float | None = None, lc_guard_m: float | None = None, route_steer: bool = False,
                  steer_ref_kmh: float | None = None, yield_s: float | None = None, lat_cap_kmh: float | None = None,
                  yield_accel: bool = False, side_guard: bool = False, integral: bool = True,
-                 brake_hold: float | None = None):
+                 brake_hold: float | None = None, other_side: bool = False):
         """``smooth``: throttle/brake becomes smooth * previous + (1 - smooth) * command. ``debounce``: a new lane
         direction (left/keep/right) applies only after it has been commanded for this many steps in a row.
         Both against d6's visible vibration (LOG.md, 2026-11-03); off by default.
@@ -180,6 +184,10 @@ class TacticalController:
         both brakes are thresholds on the current state: near a threshold the teacher's label flips between full
         brake and go from step to step on the student's trajectories, and the end-to-end student learned ~50% there
         and braked late or released early (LOG.md, 2026-11-07). The hold depends only on what the student observes.
+
+        ``other_side``: a lane command towards a side with no lane of the route's road (left in the leftmost lane)
+        becomes a command to the other side, if there is a lane there; the lane-change guards then check that lane.
+        Without it the command is ignored and the current lane is kept.
         """
         self.threshold, self.commit, self.lat_cap, self.hold_lane = threshold, commit, lat_cap, hold_lane
         self.smooth, self.debounce, self.aeb_ttc, self.lc_guard_m = smooth, debounce, aeb_ttc, lc_guard_m
@@ -187,6 +195,7 @@ class TacticalController:
         self.lat_cap_kmh, self.yield_accel, self.side_guard = lat_cap_kmh, yield_accel, side_guard
         self.integral = integral
         self.brake_hold = brake_hold
+        self.other_side = other_side
         self.reset()
 
     def reset(self):
@@ -442,8 +451,24 @@ class TacticalController:
         self.tracks[obj.id] = (step, here, velocity)
         return velocity
 
+    def resolve_side(self, vehicle, command: float) -> float:
+        """other_side: the command, or the opposite command if it points to a side with no lane while the other
+        side has one (see __init__)."""
+        direction = 1 if command > self.threshold else -1 if command < -self.threshold else 0     # +1 = left
+        if not self.other_side or direction == 0:
+            return command
+        navigation = vehicle.navigation
+        current, refs = navigation.current_lane, navigation.current_ref_lanes
+        if refs is None or current not in refs:
+            return command
+        index = refs.index(current)
+        if not 0 <= index - direction < len(refs) and 0 <= index + direction < len(refs):
+            return -command
+        return command
+
     def low_level(self, vehicle, action) -> np.ndarray:
         action = np.clip(np.asarray(action, dtype=float).reshape(2), -1.0, 1.0)
+        action[0] = self.resolve_side(vehicle, action[0])
         if self.lc_guard_m is not None:
             action[0] = self.guard(vehicle, action[0])
         if self.debounce:

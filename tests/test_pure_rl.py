@@ -170,3 +170,38 @@ def test_a_lessons_run_ends_by_itself_on_a_stalled_lesson_or_a_validation_platea
     assert stop_reason("full", 50, rows([0.1, 0.2, 0.15]), cfg) is None        # the best is 1 validation old
     assert "plateau" in stop_reason("full", 50, rows([0.1, 0.2, 0.15, 0.2]), cfg)   # a tie is not an improvement
     assert stop_reason("full", 50, rows([0.1, 0.2, 0.15, 0.25]), cfg) is None
+
+
+def test_a_lane_command_towards_a_missing_lane_turns_to_the_other_side():
+    """other_side (rl7): "left" in the leftmost lane becomes "right", and the reverse; commands with a lane on their
+    side, "keep", one-lane roads and the controller without the option are unchanged."""
+    from types import SimpleNamespace
+    from avtest.tactical import OTHER_SIDE_CONTROLLER, YIELD_CONTROLLER, TacticalController
+    lanes = ["lane0", "lane1", "lane2"]                  # index 0 is the leftmost lane
+    car = lambda current, refs=lanes: SimpleNamespace(navigation=SimpleNamespace(current_lane=current,
+                                                                                current_ref_lanes=refs))
+    ctl = TacticalController(**OTHER_SIDE_CONTROLLER)
+    assert ctl.resolve_side(car("lane0"), 1.0) == -1.0 and ctl.resolve_side(car("lane2"), -0.8) == 0.8
+    assert ctl.resolve_side(car("lane1"), 1.0) == 1.0 and ctl.resolve_side(car("lane1"), -1.0) == -1.0
+    assert ctl.resolve_side(car("lane0"), -1.0) == -1.0 and ctl.resolve_side(car("lane0"), 0.2) == 0.2
+    assert ctl.resolve_side(car("lane0", ["lane0"]), 1.0) == 1.0                  # no lane on either side
+    assert ctl.resolve_side(car("elsewhere"), 1.0) == 1.0                         # off the route's lanes
+    assert TacticalController(**YIELD_CONTROLLER).resolve_side(car("lane0"), 1.0) == 1.0
+
+
+def test_init_copies_a_runs_weights_and_lesson_and_restarts_its_chunk_count(tmp_path):
+    from scripts.train_rl import init_from
+    from avtest.records import read_json, write_json
+    source, out = tmp_path / "rl6", tmp_path / "rl7"
+    source.mkdir()
+    out.mkdir()
+    (source / "model_last.zip").write_bytes(b"weights")
+    (source / "vecnormalize_last.pkl").write_bytes(b"stats")
+    write_json(source / "curriculum.json", {"lesson": "obstacle_ahead", "chunks": 5, "passed": [[1, "traffic"]]})
+    init_from(source, out)
+    assert (out / "model_last.zip").read_bytes() == b"weights"
+    assert (out / "vecnormalize_last.pkl").read_bytes() == b"stats"
+    assert read_json(out / "curriculum.json") == {"lesson": "obstacle_ahead", "chunks": 0,
+                                                  "passed": [[1, "traffic"]], "init": "rl6"}
+    with pytest.raises(SystemExit):
+        init_from(source, out)                           # the new run already has a model

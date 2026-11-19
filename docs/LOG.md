@@ -2369,3 +2369,28 @@ rl6's last policy was replayed on 60 episodes of the obstacle_ahead lesson (T1):
 - **Why this did not affect d8–d13:** the imitation drivers learned from the teacher's labels, which never asked for a lane that does not exist.
 
 Script: `trace_rl6.py` in the session scratchpad.
+
+## 2026-11-19 — rl7: the lane command turns to the side that exists; continued from rl6
+
+**Decision (author):** "Yes, build rl7". One change from rl6, and the run continues from rl6's weights instead of from scratch.
+
+**Change: `OTHER_SIDE_CONTROLLER`** (`avtest/tactical.py`, `--controller yield_other`, the new default). It is `YIELD_CONTROLLER` with `other_side`:
+- A lane command towards a side with no lane becomes a command to the other side, if a lane exists there (`TacticalController.resolve_side`). The lane-change guards then check that lane.
+- So "left" in the leftmost lane means "right", and the reverse. Everywhere else commands are unchanged.
+- With an obstacle ahead in the ego's lane, the guard still refuses a change back into the blocked lane.
+- rl6's habit of commanding "left" behind an obstacle now succeeds from any lane.
+- `--controller yield` keeps rl6's behaviour; resuming rl6 needs it.
+
+**Continued from rl6** (`--init rl6`, new in `scripts/train_rl.py`):
+- The new run starts from rl6's weights and observation statistics at 10,162,320 steps, and from its lesson (obstacle_ahead). The lesson's chunk count restarts at 0.
+- `config.json` records `"init": "rl6"`.
+- rl7 is therefore not a run from random weights. Its first 10.16M steps are rl6's, trained with `YIELD_CONTROLLER`.
+
+**Verification:**
+- Tests for the fallback: unit cases (each edge lane, middle lanes, "keep", one-lane roads, off the route, the option off), a simulator test (on a two-lane road a command towards the missing side changes lane with the option and keeps the lane without it), and a test of `--init`.
+- `scripts/train_rl.py --name rl7 --tiers T1 --init rl6 --check` resumed at 10,162,320 steps on obstacle_ahead, and its driver file records `other_side`.
+- The 14 pure-RL tests pass. The full suite was started and then stopped at the author's request ("don't run anything now"), so it was not rerun. The fallback is off in every other controller and returns before reading the vehicle, so drivers d8–d19 are not expected to change.
+
+**Not verified:** that rl7 passes the obstacle_ahead gate (70%), and anything about the remaining lessons (lead_brake, cut_in, full).
+
+**Command for rl7**: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7 --tiers T1 --init rl6 --hours 200`. At the author's request it starts at midnight by itself (a terminal tab waits with `Start-Sleep`, then runs it).

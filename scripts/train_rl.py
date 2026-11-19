@@ -12,10 +12,14 @@ driver file. The reward is avtest.pure_rl's "progress_pass" reward: 1 point per 
 for stuck or timeout; from rl5 ("progress_go") the standstill cost grows to 0.6 with the brake fully applied.
 --tiers picks the tiers to train on (rl5: T1 alone, the tier d17 is qualified on).
 
-From rl6 the policy decides and a controller steers (--controller, default "yield": the imitation driver d13's
-controller with lane keeping, emergency braking and lane-change guards): its outputs are a lane command and
-throttle/brake, and the driver file records the controller, so SUTDriver drives it as it drove d8-d13.
+From rl6 the policy decides and a controller steers: its outputs are a lane command and throttle/brake, and the
+driver file records the controller, so SUTDriver drives it as it drove d8-d13. --controller "yield_other" (from rl7,
+the default) is the imitation driver d13's controller (lane keeping, emergency braking, lane-change guards) with a
+lane command towards a side with no lane turned to the other side; "yield" is rl6's, which kept the lane instead.
 --controller none gives rl1-rl5's end-to-end driver, which steers itself.
+
+--init <run> starts a new run from another run's saved weights, observation statistics and lesson reached (rl7:
+from rl6); the lesson's chunk count starts again from 0, and config.json records the source.
 
 The driver is taught in lessons (avtest.pure_rl.LESSONS), each a kind of training scene: the road alone, then
 traffic, an obstacle in another lane, an obstacle in its own lane, a braking lead vehicle, a cut-in, and last the full
@@ -60,15 +64,16 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
             "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_go",
-            "steer_rate": None, "controller": "yield", "curriculum": "lessons", "first_lesson": LESSONS[0],
+            "steer_rate": None, "controller": "yield_other", "init": None, "curriculum": "lessons", "first_lesson": LESSONS[0],
             "lesson_gates": {"road": 0.8, "traffic": 0.8, "obstacle_beside": 0.7, "obstacle_ahead": 0.7,
                              "lead_brake": 0.7, "cut_in": 0.7},
             "lesson_window": 400, "lesson_patience": 20, "val_patience": 10}
 LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience", "val_patience")
 # settings of runs whose config.json predates a key (rl1-rl3)
-LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
+LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "init": None, "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
 VAL_KEY = {"T1": "val_t1_success", "T2": "val_success", "T3": "val_t3_success"}
-CONTROLLERS = ("yield", "guard", "aeb", "plain", "none")
+CONTROLLERS = ("yield_other", "yield", "guard", "aeb", "plain", "none")
+INIT_FILES = ("model_last.zip", "vecnormalize_last.pkl", "curriculum.json")
 PPO_KEYS = ("n_steps", "batch_size", "n_epochs", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
             "max_grad_norm", "target_kl")
 
@@ -157,8 +162,23 @@ def saved_steps(path) -> int:
 def controller_settings(name: str) -> dict | None:
     """The TacticalController settings of --controller ``name``; None for "none" (end to end)."""
     from avtest import tactical
-    return {"yield": tactical.YIELD_CONTROLLER, "guard": tactical.GUARD_CONTROLLER, "aeb": tactical.AEB_CONTROLLER,
-            "plain": tactical.SUT_CONTROLLER, "none": None}[name]
+    return {"yield_other": tactical.OTHER_SIDE_CONTROLLER, "yield": tactical.YIELD_CONTROLLER,
+            "guard": tactical.GUARD_CONTROLLER, "aeb": tactical.AEB_CONTROLLER, "plain": tactical.SUT_CONTROLLER,
+            "none": None}[name]
+
+
+def init_from(source, out) -> None:
+    """Copy a run's weights, observation statistics and lesson reached into the new run folder ``out``, which must
+    not hold a model yet; the lesson's chunk count starts again from 0."""
+    if (out / "model_last.zip").exists():
+        raise SystemExit(f"{out} already has a model; --init only starts a new run")
+    missing = [name for name in INIT_FILES if not (source / name).exists()]
+    if missing:
+        raise SystemExit(f"{source} has no {', '.join(missing)}")
+    for name in INIT_FILES[:2]:
+        shutil.copy2(source / name, out / name)
+    state = read_json(source / "curriculum.json")
+    write_json(out / "curriculum.json", dict(state, chunks=0, init=source.name))
 
 
 def save_driver(model, venv, path, steer_rate: float | None, controller: str = "none") -> None:
@@ -190,6 +210,7 @@ def main() -> None:
     p.add_argument("--curriculum", choices=("lessons", "steps"), default=DEFAULTS["curriculum"],
                    help="lessons with gates, or rl1-rl3's difficulty schedule by step count")
     p.add_argument("--no-stop", action="store_true", help="do not end the session on a stalled lesson or a plateau")
+    p.add_argument("--init", default=None, help="start a new run from this run's weights and lesson (rl7: rl6)")
     args = p.parse_args()
 
     from stable_baselines3 import PPO
@@ -201,7 +222,7 @@ def main() -> None:
 
     cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
                curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)),
-               controller=args.controller)
+               controller=args.controller, init=args.init)
     if cfg["controller"] != "none" and cfg["steer_rate"] is not None:
         raise SystemExit("--steer-rate applies to --controller none only")
     lessons = cfg["curriculum"] == "lessons"
@@ -214,18 +235,20 @@ def main() -> None:
                    val_panel=4, val_workers=2)
         if lessons:     # start one lesson before the last and pass it on the first episode, so validation runs too
             cfg.update(first_lesson=LESSONS[-2], lesson_window=1, lesson_gates={k: 0.0 for k in LESSONS[:-1]})
-        out, stop_at = out.with_name(args.name + "_check"), 1024
-    stop_at = args.until or stop_at
+        out = out.with_name(args.name + "_check")
     out.mkdir(parents=True, exist_ok=True)
     if (out / "config.json").exists():
         if dict(LEGACY, **read_json(out / "config.json")) != cfg:
             raise SystemExit(f"{out} has a different config; use a new --name")
     else:
+        if cfg["init"]:
+            init_from(ROOT / "runs/driver" / cfg["init"], out)
         write_json(out / "config.json", cfg)
     log = JsonlLog(out / "train_log.jsonl")
     history = log.read()
     best = max((h["val_all_success"] for h in history if h.get("val_all_success") is not None), default=-1.0)
     resume_steps = saved_steps(out / "model_last.zip")
+    stop_at = args.until or (resume_steps + 1024 if args.check else None)
     # the lesson reached, the chunks spent in it, and when each lesson was passed
     state = read_json(out / "curriculum.json") if (out / "curriculum.json").exists() else \
         {"lesson": cfg["first_lesson"], "chunks": 0, "passed": []}

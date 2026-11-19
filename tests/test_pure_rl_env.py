@@ -100,3 +100,41 @@ def test_with_a_controller_the_action_is_a_lane_command_and_the_controller_steer
         assert info.get("outcome") in (None, "success"), info
     finally:
         env.close()
+
+
+def test_with_other_side_a_command_towards_a_missing_lane_changes_to_the_lane_that_exists():
+    """On a straight two-lane road the ego is in an edge lane: commanding the side with no lane moves it to the
+    other lane with OTHER_SIDE_CONTROLLER, and keeps it in its lane with rl6's YIELD_CONTROLLER."""
+    from avtest import scenario as sc, seeds
+    from avtest.tactical import OTHER_SIDE_CONTROLLER, YIELD_CONTROLLER
+    names = [p.name for p in sc.PARAMS]
+    theta = np.full(len(names), 0.5)
+    for name, x in {"block_1": 0.25, "block_2": 0.25, "block_3": 0.25, "lane_num": 0.25,
+                    "traffic_density": 0.0}.items():
+        theta[names.index(name)] = x
+    scene = sc.decode(theta, seeds.draw(np.random.default_rng(0), "train"), "T1")
+    lanes_seen = {}
+    for name, settings in (("other_side", OTHER_SIDE_CONTROLLER), ("yield", YIELD_CONTROLLER)):
+        env = PureRLEnv(("T1",), None, seed=4, controller=settings)
+        try:
+            env.env.events = False
+            env.env.load(scene)
+            env.env.reset()
+            env.history.reset()
+            env.controller.reset()
+            env.steer, env.steer_change, env.steps, env.passing = 0.0, 0.0, 0, None     # as reset() sets them
+            nav = env.env.agent.navigation
+            start = nav.current_ref_lanes.index(nav.current_lane)
+            assert len(nav.current_ref_lanes) == 2
+            missing = 1.0 if start == 0 else -1.0       # +1 = left; lane 0 is the leftmost
+            seen, command = [], missing
+            for _ in range(60):          # command the missing side until the lane changes, then keep
+                env.step(np.array([command, 0.4]))
+                seen.append(nav.current_ref_lanes.index(nav.current_lane))
+                if seen[-1] != start:
+                    command = 0.0
+            lanes_seen[name] = (start, seen[-1])
+        finally:
+            env.close()
+    assert lanes_seen["other_side"][1] != lanes_seen["other_side"][0], lanes_seen
+    assert lanes_seen["yield"][1] == lanes_seen["yield"][0], lanes_seen
