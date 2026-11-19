@@ -2393,4 +2393,4 @@ Script: `trace_rl6.py` in the session scratchpad.
 
 **Not verified:** that rl7 passes the obstacle_ahead gate (70%), and anything about the remaining lessons (lead_brake, cut_in, full).
 
-**Command for rl7**: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7 --tiers T1 --init rl6 --hours 200`. At the author's request it starts at midnight by itself (a terminal tab waits with `Start-Sleep`, then runs it).
+**Command for rl7**: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7 --tiers T1 --init rl6 --hours 200`. At the author's request it starts by itself at 00:00 on 2026-11-20, without the Claude app: a one-time Windows scheduled task, "rl7 training" (runs as the logged-on user; no time limit; wakes the computer; starts late if the time was missed), runs `runs/driver/rl7_start.cmd`, which opens a console window titled "rl7 pure RL".
