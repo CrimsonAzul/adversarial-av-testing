@@ -2394,3 +2394,33 @@ Script: `trace_rl6.py` in the session scratchpad.
 **Not verified:** that rl7 passes the obstacle_ahead gate (70%), and anything about the remaining lessons (lead_brake, cut_in, full).
 
 **Command for rl7**: `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7 --tiers T1 --init rl6 --hours 200`. At the author's request it starts by itself at 00:00 on 2026-11-20, without the Claude app: a one-time Windows scheduled task, "rl7 training" (runs as the logged-on user; no time limit; wakes the computer; starts late if the time was missed), runs `runs/driver/rl7_start.cmd`, which opens a console window titled "rl7 pure RL".
+
+## 2026-11-20 — rl7 overnight: all lessons passed; validation T1 75.0%; paused
+
+rl7 started at 00:00 from the scheduled task. The author asked for it to be paused at 07:44 ("pause it"): STOP, saved at 16,497,552 steps.
+
+**Lessons passed** (step counts are rl7's, which start at rl6's 10,162,320):
+
+| Lesson | Passed at |
+|---|---|
+| obstacle_ahead | 10,480,248 (rl6 had been held at about 50% for 5.8M steps) |
+| lead_brake | 10,710,066 |
+| cut_in | 12,741,162 |
+| full | in training since then |
+
+T1 has no cut-in, so the cut_in lesson drew T1's own scenes.
+
+**Full lesson** (training episodes; validation on the 200-scene T1 panel):
+
+| Steps | Success | Off-road | Collision | Stuck | Validation T1 |
+|---|---|---|---|---|---|
+| 13.17M | 67% | 22% | 6% | 5% | |
+| 14.17M | 70% | 17% | 6% | 6% | 68.5% |
+| 15.17M | 70% | 17% | 6% | 6% | |
+| 16.17M | 76% | 15% | 5% | 4% | 75.0% |
+
+- `model_best.zip` is the 16.17M checkpoint (75.0%).
+- Off-road is now the largest failure.
+- The qualification gate is 98% with a Wilson lower bound of at least 0.96, so rl7 is not near it.
+
+**Resume:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7 --tiers T1 --init rl6 --hours 200`. The STOP file has been removed; the scheduled task ran once and does not run again.
