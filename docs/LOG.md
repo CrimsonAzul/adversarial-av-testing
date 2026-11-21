@@ -2424,3 +2424,34 @@ T1 has no cut-in, so the cut_in lesson drew T1's own scenes.
 - The qualification gate is 98% with a Wilson lower bound of at least 0.96, so rl7 is not near it.
 
 **Resume:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7 --tiers T1 --init rl6 --hours 200`. The STOP file has been removed; the scheduled task ran once and does not run again.
+
+## 2026-11-21 — rl7 drifting down after 19.5M; stopped; rl7ft fine-tunes its best checkpoint at a fixed low learning rate
+
+**rl7 after the pause** (resumed by the author; full lesson, T1):
+
+| Steps | Training success | Off-road | Validation T1 |
+|---|---|---|---|
+| 17.50M | 77% | 14% | |
+| 19.50M | 78% | 13% | **80.5%** (best) |
+| 21.50M | 78% | 13% | 73.0% |
+| 23.51M | 77% | 16% | 69.5% |
+| 25.51M | 74% | 18% | 74.0% |
+| 27.51M | | | 70.0% |
+
+- The drop is larger than the panel's noise (about ±3 points on 200 scenes). Training success fell with it, over about 3,000 episodes per chunk, while off-road rose from 13% to 18%. Collisions and stuck stayed at 3–6%.
+- **Cause not measured.** The learning rate was still about 2.3e-4, because the schedule reaches 3e-5 only at 100M steps.
+
+**Decision (author):** "Yes, stop and fine-tune". rl7 was stopped at 18:44 after its 27.5M validation; its files are kept.
+
+**rl7ft:**
+- `--init rl7 --init-model best --lr 3e-5`. It starts from rl7's best checkpoint (19,501,968 steps, 80.5% on T1), with that checkpoint's optimizer state and observation normalisation. The reward normalisation, which checkpoints do not keep, comes from rl7's last state.
+- The learning rate is fixed at 3e-5, the end of the normal schedule. Everything else is as in rl7.
+- **New in `scripts/train_rl.py`:** `--init-model {last,best}` and `--lr`.
+- **Tests:** a new test checks that the new run takes the checkpoint's weights and observation statistics and rl7's reward statistics, and that the result loads as training loads it. The 20 pure-RL tests pass.
+- **Pipeline check:** `--check` started at 19,501,968 steps on the full lesson and ran a validation.
+
+**Judged by:** the validation on T1 against 80.5%. The plateau rule ends the run when its best is 10 validations old.
+
+**Not verified:** that a lower learning rate stops the drift or improves on 80.5%.
+
+**Command:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7ft --tiers T1 --init rl7 --init-model best --lr 3e-5 --hours 200`. It was started in its own console window (`runs/driver/rl7ft_start.cmd`), so it does not depend on the Claude app.

@@ -202,6 +202,35 @@ def test_init_copies_a_runs_weights_and_lesson_and_restarts_its_chunk_count(tmp_
     assert (out / "model_last.zip").read_bytes() == b"weights"
     assert (out / "vecnormalize_last.pkl").read_bytes() == b"stats"
     assert read_json(out / "curriculum.json") == {"lesson": "obstacle_ahead", "chunks": 0,
-                                                  "passed": [[1, "traffic"]], "init": "rl6"}
+                                                  "passed": [[1, "traffic"]], "init": "rl6", "init_model": "last"}
     with pytest.raises(SystemExit):
         init_from(source, out)                           # the new run already has a model
+
+
+def test_init_from_a_runs_best_checkpoint_uses_its_weights_and_observation_statistics(tmp_path):
+    """--init-model best (rl7ft): the new run starts from model_best.zip, and its observation normalisation is the
+    one that checkpoint recorded, not the run's later statistics; the reward normalisation comes from the run."""
+    import pickle
+    from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+    from scripts.train_rl import init_from
+    from avtest.records import read_json, write_json
+    from avtest.tactical import OTHER_SIDE_CONTROLLER
+    source, out = tmp_path / "rl7", tmp_path / "rl7ft"
+    source.mkdir()
+    out.mkdir()
+    ppo, rms, best = tiny_driver(source, OTHER_SIDE_CONTROLLER)         # its recorded normalisation: rms
+    best.rename(source / "model_best.zip")
+    (source / "model_last.zip").write_bytes(b"later weights")
+    later = VecNormalize(DummyVecEnv([Spaces]))
+    later.obs_rms.mean[:] = 0.5                                          # the run's later statistics
+    later.ret_rms.var = np.array(7.0)
+    later.save(str(source / "vecnormalize_last.pkl"))
+    write_json(source / "curriculum.json", {"lesson": "full", "chunks": 9, "passed": [[1, "traffic"]]})
+    init_from(source, out, "best")
+    assert (out / "model_last.zip").read_bytes() == (source / "model_best.zip").read_bytes()
+    with open(out / "vecnormalize_last.pkl", "rb") as f:
+        stats = pickle.load(f)
+    assert np.allclose(stats.obs_rms.mean, rms.mean) and np.allclose(stats.obs_rms.var, rms.var)
+    assert float(stats.ret_rms.var) == 7.0
+    VecNormalize.load(str(out / "vecnormalize_last.pkl"), DummyVecEnv([Spaces]))      # loads as training does
+    assert read_json(out / "curriculum.json")["init_model"] == "best"

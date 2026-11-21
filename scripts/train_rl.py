@@ -19,7 +19,9 @@ lane command towards a side with no lane turned to the other side; "yield" is rl
 --controller none gives rl1-rl5's end-to-end driver, which steers itself.
 
 --init <run> starts a new run from another run's saved weights, observation statistics and lesson reached (rl7:
-from rl6); the lesson's chunk count starts again from 0, and config.json records the source.
+from rl6); the lesson's chunk count starts again from 0, and config.json records the source. --init-model best
+takes the run's best validated checkpoint instead of its last state, and --lr fixes the learning rate (rl7ft:
+fine-tuning rl7's best checkpoint at 3e-5).
 
 The driver is taught in lessons (avtest.pure_rl.LESSONS), each a kind of training scene: the road alone, then
 traffic, an obstacle in another lane, an obstacle in its own lane, a braking lead vehicle, a cut-in, and last the full
@@ -64,13 +66,14 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
             "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_go",
-            "steer_rate": None, "controller": "yield_other", "init": None, "curriculum": "lessons", "first_lesson": LESSONS[0],
+            "steer_rate": None, "controller": "yield_other", "init": None, "init_model": "last", "curriculum": "lessons", "first_lesson": LESSONS[0],
             "lesson_gates": {"road": 0.8, "traffic": 0.8, "obstacle_beside": 0.7, "obstacle_ahead": 0.7,
                              "lead_brake": 0.7, "cut_in": 0.7},
             "lesson_window": 400, "lesson_patience": 20, "val_patience": 10}
 LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience", "val_patience")
 # settings of runs whose config.json predates a key (rl1-rl3)
-LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "init": None, "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
+LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "init": None, "init_model": "last",
+          "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
 VAL_KEY = {"T1": "val_t1_success", "T2": "val_success", "T3": "val_t3_success"}
 CONTROLLERS = ("yield_other", "yield", "guard", "aeb", "plain", "none")
 INIT_FILES = ("model_last.zip", "vecnormalize_last.pkl", "curriculum.json")
@@ -167,18 +170,46 @@ def controller_settings(name: str) -> dict | None:
             "none": None}[name]
 
 
-def init_from(source, out) -> None:
+def init_from(source, out, model: str = "last") -> None:
     """Copy a run's weights, observation statistics and lesson reached into the new run folder ``out``, which must
-    not hold a model yet; the lesson's chunk count starts again from 0."""
+    not hold a model yet; the lesson's chunk count starts again from 0. ``model`` "best" takes model_best.zip (the
+    best validated checkpoint, with its optimizer state) instead of model_last.zip, and the observation
+    normalisation that checkpoint recorded; the reward normalisation, which checkpoints do not keep, comes from
+    the run's last state."""
     if (out / "model_last.zip").exists():
         raise SystemExit(f"{out} already has a model; --init only starts a new run")
-    missing = [name for name in INIT_FILES if not (source / name).exists()]
+    weights = "model_best.zip" if model == "best" else "model_last.zip"
+    missing = [name for name in (weights, *INIT_FILES[1:]) if not (source / name).exists()]
     if missing:
         raise SystemExit(f"{source} has no {', '.join(missing)}")
-    for name in INIT_FILES[:2]:
-        shutil.copy2(source / name, out / name)
+    shutil.copy2(source / weights, out / "model_last.zip")
+    if model == "best":
+        import json
+        import zipfile
+        import gymnasium as gym
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+        from avtest.policy import PURE_RL_ENTRY
+
+        class Spaces(gym.Env):          # VecNormalize is loaded and saved against an environment of its shape
+            observation_space = gym.spaces.Box(-1.0, 1.0, (2 * 813,), np.float32)
+            action_space = gym.spaces.Box(-1.0, 1.0, (2,), np.float32)
+
+            def reset(self, *, seed=None, options=None):
+                return np.zeros(2 * 813, np.float32), {}
+
+            def step(self, action):
+                return np.zeros(2 * 813, np.float32), 0.0, True, False, {}
+
+        with zipfile.ZipFile(source / weights) as archive:
+            meta = json.loads(archive.read(PURE_RL_ENTRY))
+        stats = VecNormalize.load(str(source / "vecnormalize_last.pkl"), DummyVecEnv([Spaces]))
+        stats.obs_rms.mean = np.asarray(meta["mean"], dtype=np.float64)
+        stats.obs_rms.var = np.asarray(meta["var"], dtype=np.float64)
+        stats.save(str(out / "vecnormalize_last.pkl"))
+    else:
+        shutil.copy2(source / "vecnormalize_last.pkl", out / "vecnormalize_last.pkl")
     state = read_json(source / "curriculum.json")
-    write_json(out / "curriculum.json", dict(state, chunks=0, init=source.name))
+    write_json(out / "curriculum.json", dict(state, chunks=0, init=source.name, init_model=model))
 
 
 def save_driver(model, venv, path, steer_rate: float | None, controller: str = "none") -> None:
@@ -211,6 +242,10 @@ def main() -> None:
                    help="lessons with gates, or rl1-rl3's difficulty schedule by step count")
     p.add_argument("--no-stop", action="store_true", help="do not end the session on a stalled lesson or a plateau")
     p.add_argument("--init", default=None, help="start a new run from this run's weights and lesson (rl7: rl6)")
+    p.add_argument("--init-model", choices=("last", "best"), default=DEFAULTS["init_model"],
+                   help="with --init: the run's last state, or its best validated checkpoint")
+    p.add_argument("--lr", type=float, default=None,
+                   help="a fixed learning rate in place of the lr_start -> lr_end schedule (fine-tuning)")
     args = p.parse_args()
 
     from stable_baselines3 import PPO
@@ -222,7 +257,9 @@ def main() -> None:
 
     cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
                curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)),
-               controller=args.controller, init=args.init)
+               controller=args.controller, init=args.init, init_model=args.init_model)
+    if args.lr is not None:
+        cfg.update(lr_start=args.lr, lr_end=args.lr)
     if cfg["controller"] != "none" and cfg["steer_rate"] is not None:
         raise SystemExit("--steer-rate applies to --controller none only")
     lessons = cfg["curriculum"] == "lessons"
@@ -242,7 +279,7 @@ def main() -> None:
             raise SystemExit(f"{out} has a different config; use a new --name")
     else:
         if cfg["init"]:
-            init_from(ROOT / "runs/driver" / cfg["init"], out)
+            init_from(ROOT / "runs/driver" / cfg["init"], out, cfg["init_model"])
         write_json(out / "config.json", cfg)
     log = JsonlLog(out / "train_log.jsonl")
     history = log.read()
