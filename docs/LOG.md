@@ -2489,3 +2489,20 @@ The action noise is about the same, so it does not explain the gain. PPO's updat
 **Next, not done:** a trace of the T1 off-road failures.
 
 **Resume:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7ft --tiers T1 --init rl7 --init-model best --lr 3e-5 --hours 200`, also in `runs\driver\rl7ft_start.cmd`. The STOP file has been removed.
+
+## 2026-11-23 — rl7ft's off-road failures on T1: lane-command flicker, mostly above 60 km/h
+
+rl7ft's best checkpoint (21.5M steps) was replayed on the 200-scene T1 validation panel, driven exactly as validation drives it: the driver's sensors, `SUTDriver`, deterministic. The replay reproduced the logged result exactly (167 success, 22 off-road, 10 stuck, 1 collision). Each failure kept a step trace of its last 6 s.
+
+**The 22 off-road exits:**
+- **Every one shows lane-command flicker:** the controller's target lane changed at least 4 times in the last 6 s (median about 9). The policy's lane command hovers around the ±0.3 threshold, so changes start, cancel and reverse within a second or two.
+- **In 21 of 22** the policy also commanded the side with no lane at least once, which `other_side` turns into the opposite side. Example (two lanes, leftmost lane): "left" becomes a change to the right lane. Once it is there, the same held "left" is a valid command, so the car swings back (heading −14° to −16° at 58 km/h) and leaves the road.
+- **17 of 22 were above 60 km/h** in their last 2 s (up to 80 km/h; median speed at exit 62 km/h). The controller was tuned for at most 60 km/h, and above 40 km/h it scales its steering down.
+- **Where:** 13 across the yellow centre line, 9 onto the sidewalk; 10 on straights, 5 on curves, 7 on the first block.
+- **When:** 17 of the 22 are lead-brake scenes (lead-brake is 110 of the 200), mostly while overtaking the braking lead vehicle.
+
+**Reading.** This is the failure the imitation drivers showed in 2026-11 for a thresholded continuous lane output: the output hovers near the threshold and the car weaves. The project's fix there was a discrete classifier. Speed above the road's 60 km/h makes each reversal more likely to end off the road.
+
+**Not measured:** how often successful episodes flicker (no traces were kept for them), and the 10 stuck episodes.
+
+Script: `trace_rl7ft.py` in the session scratchpad.
