@@ -2455,3 +2455,37 @@ T1 has no cut-in, so the cut_in lesson drew T1's own scenes.
 **Not verified:** that a lower learning rate stops the drift or improves on 80.5%.
 
 **Command:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7ft --tiers T1 --init rl7 --init-model best --lr 3e-5 --hours 200`. It was started in its own console window (`runs/driver/rl7ft_start.cmd`), so it does not depend on the Claude app.
+
+## 2026-11-23 — rl7ft: first results; paused
+
+**Paused** (author, "pause it and analyse progress"): STOP at 18:04; rl7ft saved at 22,390,512 steps.
+- rl7ft was launched on 2026-11-21 at 18:54, but its first training chunk is logged only on 2026-11-23 at 16:12. The cause of the gap is not known; most likely the computer was asleep or the run was not running.
+- In effect it trained for about 3 hours: 2 logged chunks and part of a third.
+
+**Training** (full lesson, T1, actions sampled with noise):
+
+| | rl7, 18.5–19.5M | rl7ft, 20.5M | rl7ft, 21.5M |
+|---|---|---|---|
+| Success | 77–78% | 83.2% | 83.9% |
+| Off-road | 13–14% | 9.7% | 10.3% |
+| Collision | 4–5% | 1.9% | 1.8% |
+| Stuck | 4–6% | 5.2% | 4.1% |
+| Action noise std | 0.17 | 0.157 | 0.148 |
+
+The action noise is about the same, so it does not explain the gain. PPO's updates are small at 3e-5: approximate KL 0.022–0.027, clip fraction 0.05–0.09.
+
+**Validation, 200 T1 scenes, without noise:**
+
+| | Success | Off-road | Stuck | Collision |
+|---|---|---|---|---|
+| rl7 best (19.5M) | 161 (80.5%) | 20 | 11 | 8 |
+| rl7ft (21.5M) | 167 (83.5%) | 22 | 10 | 1 |
+
+- **Not significant on its own:** the 95% Wilson intervals overlap (about 74–85% and 78–88%). The training numbers, over about 2,600 episodes per chunk, do show an improvement.
+- **The gain is in collisions** (8 → 1). Off-road (11% of scenes) and stuck (5%) are unchanged and are what is left between 83.5% and the 98% gate.
+- **Other tiers,** on which it does not train: T2 75.0%, T3 47.5% (T3: 57 off-road, 32 collisions).
+- `model_best.zip` in `runs/driver/rl7ft` is the 21.5M checkpoint.
+
+**Next, not done:** a trace of the T1 off-road failures.
+
+**Resume:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl7ft --tiers T1 --init rl7 --init-model best --lr 3e-5 --hours 200`, also in `runs\driver\rl7ft_start.cmd`. The STOP file has been removed.
