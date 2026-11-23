@@ -16,6 +16,8 @@ From rl6 the policy decides and a controller steers: its outputs are a lane comm
 driver file records the controller, so SUTDriver drives it as it drove d8-d13. --controller "yield_other" (from rl7,
 the default) is the imitation driver d13's controller (lane keeping, emergency braking, lane-change guards) with a
 lane command towards a side with no lane turned to the other side; "yield" is rl6's, which kept the lane instead.
+"yield_commit" (rl8) adds lane-change commitment with re-arming: a change runs to the new lane once started, and the
+next needs the command back at "keep" first.
 --controller none gives rl1-rl5's end-to-end driver, which steers itself.
 
 --init <run> starts a new run from another run's saved weights, observation statistics and lesson reached (rl7:
@@ -75,7 +77,7 @@ LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience
 LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "init": None, "init_model": "last",
           "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
 VAL_KEY = {"T1": "val_t1_success", "T2": "val_success", "T3": "val_t3_success"}
-CONTROLLERS = ("yield_other", "yield", "guard", "aeb", "plain", "none")
+CONTROLLERS = ("yield_commit", "yield_other", "yield", "guard", "aeb", "plain", "none")
 INIT_FILES = ("model_last.zip", "vecnormalize_last.pkl", "curriculum.json")
 PPO_KEYS = ("n_steps", "batch_size", "n_epochs", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
             "max_grad_norm", "target_kl")
@@ -165,7 +167,7 @@ def saved_steps(path) -> int:
 def controller_settings(name: str) -> dict | None:
     """The TacticalController settings of --controller ``name``; None for "none" (end to end)."""
     from avtest import tactical
-    return {"yield_other": tactical.OTHER_SIDE_CONTROLLER, "yield": tactical.YIELD_CONTROLLER,
+    return {"yield_commit": tactical.COMMIT_CONTROLLER, "yield_other": tactical.OTHER_SIDE_CONTROLLER, "yield": tactical.YIELD_CONTROLLER,
             "guard": tactical.GUARD_CONTROLLER, "aeb": tactical.AEB_CONTROLLER, "plain": tactical.SUT_CONTROLLER,
             "none": None}[name]
 

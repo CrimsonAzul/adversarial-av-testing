@@ -234,3 +234,29 @@ def test_init_from_a_runs_best_checkpoint_uses_its_weights_and_observation_stati
     assert float(stats.ret_rms.var) == 7.0
     VecNormalize.load(str(out / "vecnormalize_last.pkl"), DummyVecEnv([Spaces]))      # loads as training does
     assert read_json(out / "curriculum.json")["init_model"] == "best"
+
+
+def test_commit_change_holds_a_started_change_and_rearms_only_after_keep():
+    """commit_change (rl8): a change keeps its direction until the ego is in the new lane, the opposite command
+    cancels it, and after either the command must return to "keep" before another change starts."""
+    from types import SimpleNamespace
+    from avtest.tactical import COMMIT_CONTROLLER, KEEP, OTHER_SIDE_CONTROLLER, TacticalController
+    lanes = ["lane0", "lane1", "lane2"]                  # index 0 is the leftmost lane
+    nav = SimpleNamespace(current_lane="lane1", current_ref_lanes=lanes)
+    car = SimpleNamespace(navigation=nav)
+    ctl = TacticalController(**COMMIT_CONTROLLER)
+    assert ctl.hold_change(car, 0.0) == 0.0
+    assert ctl.hold_change(car, 0.8) == 0.8 and ctl.change == (1, 0)          # left from lane 1 to lane 0
+    assert ctl.hold_change(car, 0.1) == 1.0                                   # command back near zero: held
+    assert ctl.hold_change(car, 0.35) == 1.0
+    nav.current_lane = "lane0"                                                # arrived
+    assert ctl.hold_change(car, 0.8) == KEEP and ctl.change is None           # not re-armed: ignored
+    assert ctl.hold_change(car, -0.9) == KEEP                                 # still not re-armed
+    assert ctl.hold_change(car, 0.0) == KEEP and ctl.armed                    # "keep" re-arms
+    assert ctl.hold_change(car, -0.9) == -0.9 and ctl.change == (-1, 1)       # right, back to lane 1
+    assert ctl.hold_change(car, 0.9) == KEEP and ctl.change is None           # the opposite cancels
+    assert ctl.hold_change(car, 0.9) == KEEP and not ctl.armed
+    ctl.reset()
+    assert ctl.change is None and ctl.armed
+    plain = TacticalController(**OTHER_SIDE_CONTROLLER)                       # without the option: unchanged
+    assert [plain.hold_change(car, c) for c in (0.8, 0.1, -0.9)] == [0.8, 0.1, -0.9]

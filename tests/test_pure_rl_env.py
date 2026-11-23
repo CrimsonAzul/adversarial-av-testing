@@ -138,3 +138,40 @@ def test_with_other_side_a_command_towards_a_missing_lane_changes_to_the_lane_th
             env.close()
     assert lanes_seen["other_side"][1] != lanes_seen["other_side"][0], lanes_seen
     assert lanes_seen["yield"][1] == lanes_seen["yield"][0], lanes_seen
+
+
+def test_with_commit_change_a_held_command_makes_one_lane_change_and_no_swing_back():
+    """rl7ft's off-road traces: in the leftmost lane a held "left" changed to the right lane (other_side), and the same
+    held command then took the car back. With COMMIT_CONTROLLER the held command makes one change and the car stays
+    in the new lane; with OTHER_SIDE_CONTROLLER it comes back."""
+    from avtest import scenario as sc, seeds
+    from avtest.tactical import COMMIT_CONTROLLER, OTHER_SIDE_CONTROLLER
+    names = [p.name for p in sc.PARAMS]
+    theta = np.full(len(names), 0.5)
+    for name, x in {"block_1": 0.25, "block_2": 0.25, "block_3": 0.25, "lane_num": 0.25,
+                    "traffic_density": 0.0}.items():
+        theta[names.index(name)] = x
+    scene = sc.decode(theta, seeds.draw(np.random.default_rng(0), "train"), "T1")
+    changes = {}
+    for name, settings in (("commit", COMMIT_CONTROLLER), ("other_side", OTHER_SIDE_CONTROLLER)):
+        env = PureRLEnv(("T1",), None, seed=4, controller=settings)
+        try:
+            env.env.events = False
+            env.env.load(scene)
+            env.env.reset()
+            env.history.reset()
+            env.controller.reset()
+            env.steer, env.steer_change, env.steps, env.passing = 0.0, 0.0, 0, None     # as reset() sets them
+            nav = env.env.agent.navigation
+            start = nav.current_ref_lanes.index(nav.current_lane)
+            missing = 1.0 if start == 0 else -1.0       # +1 = left; lane 0 is the leftmost
+            seen = []
+            for _ in range(80):                         # the command towards the missing side, held for 8 s
+                env.step(np.array([missing, 0.4]))
+                seen.append(nav.current_ref_lanes.index(nav.current_lane))
+            changes[name] = sum(a != b for a, b in zip(seen, seen[1:]))
+            if name == "commit":
+                assert seen[-1] != start, seen
+        finally:
+            env.close()
+    assert changes["commit"] == 1 and changes["other_side"] >= 2, changes

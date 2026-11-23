@@ -2506,3 +2506,28 @@ rl7ft's best checkpoint (21.5M steps) was replayed on the 200-scene T1 validatio
 **Not measured:** how often successful episodes flicker (no traces were kept for them), and the 10 stuck episodes.
 
 Script: `trace_rl7ft.py` in the session scratchpad.
+
+## 2026-11-23 — rl8: lane-change commitment with re-arming; fine-tunes rl7ft's best
+
+**Decision (author):** "Yes, build it". One change from rl7ft, aimed at the lane-command flicker behind all 22 of its T1 off-road exits.
+
+**Change: `COMMIT_CONTROLLER`** (`avtest/tactical.py`, `--controller yield_commit`). It is `OTHER_SIDE_CONTROLLER` with `commit_change` (`TacticalController.hold_change`):
+- A lane change, once commanded, keeps its direction until the ego is in the new lane, even if the command returns to "keep".
+- Commanding the opposite direction cancels it, and so does a lane-change guard refusing it.
+- After a change ends either way, lane commands are ignored until the command has been "keep" for a step (re-arming). A held command therefore makes one change, not a swing back, including after the other-side fallback.
+- Every other controller is unchanged: the option is off and returns before reading the vehicle.
+- The default `--controller` stays `yield_other`, so rl7's and rl7ft's commands still resume them.
+
+**rl8** continues from rl7ft's best checkpoint (21,504,912 steps, 83.5% on T1): `--init rl7ft --init-model best --lr 3e-5`, T1.
+
+**Verification:**
+- 101 tests pass. Two are new:
+  - a unit test of commitment, cancelling and re-arming;
+  - a simulator test: a command towards the missing side, held for 8 s, makes exactly one lane change with `COMMIT_CONTROLLER`, and at least two (the swing back) with `OTHER_SIDE_CONTROLLER`.
+- The pipeline check started at 21,504,912 steps on the full lesson and validated, and its driver file records `commit_change`.
+
+**Judged by:** T1 validation against 83.5%, and T1 off-road against 22 of 200.
+
+**Not verified:** the effect on validation. The 17 of 22 exits above 60 km/h are not addressed by this change.
+
+**Command:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl8 --tiers T1 --init rl7ft --init-model best --lr 3e-5 --controller yield_commit --hours 200`, also in `runs\driver\rl8_start.cmd`.

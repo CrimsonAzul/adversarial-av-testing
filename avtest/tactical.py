@@ -61,6 +61,11 @@ BRAKE_HOLD_CONTROLLER = {**YIELD_PD_CONTROLLER, "brake_hold": 1.0}
 # (other_side). rl6 commanded "left" in the leftmost lane, the controller kept the lane, and it stopped behind the
 # obstacle in 25 of its 27 stuck replays (LOG.md, 2026-11-19).
 OTHER_SIDE_CONTROLLER = {**YIELD_CONTROLLER, "other_side": True}
+# rl8 on (pure RL): OTHER_SIDE_CONTROLLER whose lane changes, once started, run to the new lane, and a new change
+# needs the command back at "keep" first (commit_change). rl7ft's lane command hovered around the threshold, so
+# changes started, cancelled and reversed within seconds: all 22 of its T1 validation off-road exits (LOG.md,
+# 2026-11-23).
+COMMIT_CONTROLLER = {**OTHER_SIDE_CONTROLLER, "commit_change": True}
 # From d14 (author's decision, LOG.md 2026-11-05): an end-to-end network (avtest.policy.EndToEndModel) whose steering
 # and throttle go to the simulator unchanged. Recorded in its model file in place of a controller.
 END_TO_END = {"end_to_end": True}
@@ -120,7 +125,7 @@ class TacticalController:
                  aeb_ttc: float | None = None, lc_guard_m: float | None = None, route_steer: bool = False,
                  steer_ref_kmh: float | None = None, yield_s: float | None = None, lat_cap_kmh: float | None = None,
                  yield_accel: bool = False, side_guard: bool = False, integral: bool = True,
-                 brake_hold: float | None = None, other_side: bool = False):
+                 brake_hold: float | None = None, other_side: bool = False, commit_change: bool = False):
         """``smooth``: throttle/brake becomes smooth * previous + (1 - smooth) * command. ``debounce``: a new lane
         direction (left/keep/right) applies only after it has been commanded for this many steps in a row.
         Both against d6's visible vibration (LOG.md, 2026-11-03); off by default.
@@ -188,6 +193,11 @@ class TacticalController:
         ``other_side``: a lane command towards a side with no lane of the route's road (left in the leftmost lane)
         becomes a command to the other side, if there is a lane there; the lane-change guards then check that lane.
         Without it the command is ignored and the current lane is kept.
+
+        ``commit_change``: a lane change, once commanded, keeps its direction until the ego is in the new lane, even
+        if the command returns to "keep"; commanding the opposite direction cancels it, and so does a lane-change
+        guard refusing it. After a change ends either way, lane commands are ignored until the command has been
+        "keep" for a step (re-arming), so a held command does not start the next change at once.
         """
         self.threshold, self.commit, self.lat_cap, self.hold_lane = threshold, commit, lat_cap, hold_lane
         self.smooth, self.debounce, self.aeb_ttc, self.lc_guard_m = smooth, debounce, aeb_ttc, lc_guard_m
@@ -196,6 +206,7 @@ class TacticalController:
         self.integral = integral
         self.brake_hold = brake_hold
         self.other_side = other_side
+        self.commit_change = commit_change
         self.reset()
 
     def reset(self):
@@ -209,6 +220,7 @@ class TacticalController:
         self.last_yield = float("inf")  # yield_s: seconds to the conflict it braked for at the last step
         self.last_escape = float("inf") # yield_accel: seconds to the conflict it accelerated away from
         self.tracks = {}                # yield_s: object id -> (step, position) when last seen
+        self.change, self.armed = None, True    # commit_change: (direction, goal index) under way; re-armed
 
     def target_lane(self, vehicle, command: float):
         navigation = vehicle.navigation
@@ -466,11 +478,41 @@ class TacticalController:
             return -command
         return command
 
+    def hold_change(self, vehicle, command: float) -> float:
+        """commit_change: the lane command the guards and the lane choice act on (see __init__)."""
+        if not self.commit_change:
+            return command
+        direction = 1 if command > self.threshold else -1 if command < -self.threshold else 0     # +1 = left
+        navigation = vehicle.navigation
+        current, refs = navigation.current_lane, navigation.current_ref_lanes
+        if refs is None or current not in refs:
+            self.change = None                         # off the route's lanes: as without the option
+            return command
+        index = refs.index(current)
+        if self.change is not None:
+            way, goal = self.change
+            if index == goal or not 0 <= goal < len(refs):
+                self.change, self.armed = None, False  # arrived (or the lane ended)
+            elif direction == -way:
+                self.change, self.armed = None, False  # cancelled
+                return KEEP
+            else:
+                return float(way)
+        if not self.armed:
+            self.armed = direction == 0
+            return KEEP
+        if direction != 0 and 0 <= index - direction < len(refs):
+            self.change = (direction, index - direction)
+        return command
+
     def low_level(self, vehicle, action) -> np.ndarray:
         action = np.clip(np.asarray(action, dtype=float).reshape(2), -1.0, 1.0)
         action[0] = self.resolve_side(vehicle, action[0])
+        action[0] = self.hold_change(vehicle, action[0])
         if self.lc_guard_m is not None:
             action[0] = self.guard(vehicle, action[0])
+            if self.guarding and self.change is not None:
+                self.change, self.armed = None, False  # a guard refused the change under way: cancelled
         if self.debounce:
             raw = 1 if action[0] > self.threshold else -1 if action[0] < -self.threshold else 0
             self.pending_steps = self.pending_steps + 1 if raw == self.pending else 1
