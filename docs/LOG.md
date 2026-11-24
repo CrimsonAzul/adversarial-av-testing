@@ -2531,3 +2531,35 @@ Script: `trace_rl7ft.py` in the session scratchpad.
 **Not verified:** the effect on validation. The 17 of 22 exits above 60 km/h are not addressed by this change.
 
 **Command:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl8 --tiers T1 --init rl7ft --init-model best --lr 3e-5 --controller yield_commit --hours 200`, also in `runs\driver\rl8_start.cmd`.
+
+## 2026-11-24 — rl8 worse than rl7ft: commitment doubled the lane changes; stopped; diagnosis
+
+**rl8** (started by the author on 2026-11-24 at about 23:15 the night before; T1, `COMMIT_CONTROLLER`, from rl7ft's best, lr 3e-5). The author: "not looking good". STOP at 11:12; rl8 saved at 33,522,576 steps.
+
+| | Validation T1 | Success | Off-road | Stuck | Collision |
+|---|---|---|---|---|---|
+| rl7ft best (start point) | 83.5% | 167 | 22 | 10 | 1 |
+| rl8 23.5M | 76.5% | 153 | 40 | 2 | 5 |
+| rl8 27.5M (its best) | 80.5% | 161 | 37 | 0 | 2 |
+| rl8 31.5M | 78.5% | 157 | 38 | 0 | 5 |
+
+In training, off-road started at 28% and settled at 15–17%; rl7ft's was about 10%.
+
+**Diagnosis.** rl8's best checkpoint was replayed on the same 200 T1 validation scenes as rl7ft, with traces; the replay reproduced 161 / 37 / 2.
+- **Twice as many lane changes:** completed changes per episode rose from 1.95 to 4.21 (successful episodes: 2.08 to 4.40).
+- **Scene by scene:** 25 of rl7ft's successes became off-road, while 10 off-road and 9 stuck became successes.
+- **Of the 37 off-road exits, 35 had a lane change under way in the last second.** The exit came a median 0.6 s after the change started.
+  - At the start of the change, the lane command was a median 0.65, and below 0.5 in 14 of 36.
+  - 18 of 36 changes started above 60 km/h; 23 of 37 exits were above 60 km/h.
+  - 26 crossed the yellow centre line and 11 went onto the sidewalk; 17 were on curves and 15 on straights.
+- **A trace** (three-lane road, lead brake) shows consecutive commanded changes 0 → 1 → 2 → 1 → 0 within about 4 s, with heading swings of ±10°, ending across the centre line.
+
+**Reading.** The policy's lane output is not a clean decision. It crosses the ±0.3 threshold often:
+- **In rl7ft,** most of those crossings were cancelled before the car left its lane. That was the flicker, but it limited completed changes to about 2 per episode.
+- **In rl8,** each crossing after a "keep" becomes a full lane change, so the car changes lane about 4 times per episode, often at 60 km/h or more.
+
+The flicker was the visible symptom; the cause is a thresholded continuous lane output. The imitation drivers showed exactly this signature on 2026-11-01 to 11-03: regressing a −1/0/+1 lane command gave 5.8 lane changes per scene against the teacher's 1.1, and a 3-class classifier gave 1.4.
+
+**Result:** commitment removed the stuck episodes (10 → 0–2) and more than doubled the off-road exits. rl7ft (83.5%) stays the best driver. rl8's files are kept.
+
+Script: `compare_rl8.py` and `trace_rl8.py` in the session scratchpad.
