@@ -2534,7 +2534,7 @@ Script: `trace_rl7ft.py` in the session scratchpad.
 
 ## 2026-11-24 — rl8 worse than rl7ft: commitment doubled the lane changes; stopped; diagnosis
 
-**rl8** (started by the author on 2026-11-24 at about 23:15 the night before; T1, `COMMIT_CONTROLLER`, from rl7ft's best, lr 3e-5). The author: "not looking good". STOP at 11:12; rl8 saved at 33,522,576 steps.
+**rl8** (started by the author on the night of 2026-11-23, first chunk logged at 00:11; T1, `COMMIT_CONTROLLER`, from rl7ft's best, lr 3e-5). The author: "not looking good". STOP at 11:12; rl8 saved at 33,522,576 steps.
 
 | | Validation T1 | Success | Off-road | Stuck | Collision |
 |---|---|---|---|---|---|
