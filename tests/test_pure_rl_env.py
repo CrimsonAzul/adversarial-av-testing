@@ -175,3 +175,42 @@ def test_with_commit_change_a_held_command_makes_one_lane_change_and_no_swing_ba
         finally:
             env.close()
     assert changes["commit"] == 1 and changes["other_side"] >= 2, changes
+
+
+def test_discrete_actions_choose_a_lane_and_a_throttle_level():
+    """rl9's action space: (lane choice, throttle level). Keep with full throttle accelerates in the lane; choosing a
+    side that exists changes lane. Discrete actions without a controller are refused."""
+    import pytest
+    from avtest import scenario as sc, seeds
+    from avtest.policy import THROTTLE_BINS
+    from avtest.tactical import OTHER_SIDE_CONTROLLER
+    with pytest.raises(ValueError):
+        PureRLEnv(("T1",), None, seed=4, discrete=True)
+    names = [p.name for p in sc.PARAMS]
+    theta = np.full(len(names), 0.5)
+    for name, x in {"block_1": 0.25, "block_2": 0.25, "block_3": 0.25, "lane_num": 0.25,
+                    "traffic_density": 0.0}.items():
+        theta[names.index(name)] = x
+    scene = sc.decode(theta, seeds.draw(np.random.default_rng(0), "train"), "T1")
+    env = PureRLEnv(("T1",), None, seed=4, controller=OTHER_SIDE_CONTROLLER, discrete=True)
+    try:
+        assert list(env.action_space.nvec) == [3, len(THROTTLE_BINS)]
+        env.env.events = False
+        env.env.load(scene)
+        env.env.reset()
+        env.history.reset()
+        env.controller.reset()
+        env.steer, env.steer_change, env.steps, env.passing = 0.0, 0.0, 0, None     # as reset() sets them
+        nav = env.env.agent.navigation
+        start = nav.current_ref_lanes.index(nav.current_lane)
+        for _ in range(30):                                          # keep, full throttle
+            env.step(np.array([1, len(THROTTLE_BINS) - 1]))
+        assert env.env.agent.speed_km_h > 15 and nav.current_ref_lanes.index(nav.current_lane) == start
+        towards = 2 if start == 0 else 0                             # the side that exists: right from lane 0
+        lanes = []
+        for _ in range(50):
+            env.step(np.array([towards, 6]))
+            lanes.append(nav.current_ref_lanes.index(nav.current_lane))
+        assert lanes[-1] != start, lanes
+    finally:
+        env.close()

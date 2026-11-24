@@ -2563,3 +2563,29 @@ The flicker was the visible symptom; the cause is a thresholded continuous lane 
 **Result:** commitment removed the stuck episodes (10 → 0–2) and more than doubled the off-road exits. rl7ft (83.5%) stays the best driver. rl8's files are kept.
 
 Script: `compare_rl8.py` and `trace_rl8.py` in the session scratchpad.
+
+## 2026-11-24 — rl9: discrete lane choice and throttle levels, from random weights
+
+**Decision (author):** "Yes, go discrete". One change from rl7: the action space.
+
+**Change** (`--actions discrete`; `avtest.policy.LANE_CHOICES`, `discrete_action`):
+- The policy chooses one of 3 lanes (left / keep / right) and one of the 9 throttle levels of the imitation drivers (`THROTTLE_BINS`: −1, −0.7, −0.35, −0.12, 0, 0.12, 0.35, 0.7, 1). It no longer outputs two numbers.
+- The controller receives (+1 / 0 / −1, the level's throttle).
+- SB3's PPO uses a categorical distribution for each part (MultiDiscrete [3, 9]). The deterministic action is the most likely choice, so there is no threshold for the output to hover around.
+- The driver file records the throttle levels; `PureRLModel` turns its choices into controller commands, and `SUTDriver` drives it with its controller as before.
+- Discrete actions need a controller and start from random weights (the output layer differs), so `--init` is refused with them.
+- **Unchanged from rl7:** controller `OTHER_SIDE_CONTROLLER` (not rl8's commitment), lessons and gates, reward `progress_go`, learning-rate schedule 3e-4 → 3e-5 over 100M, T1.
+- **Why:** rl7ft and rl8's continuous lane output kept crossing its ±0.3 threshold: 1.95 and 4.21 completed lane changes per episode, and every off-road exit traced was during a lane change. The imitation drivers showed the same signature, and a 3-class lane classifier fixed it there (2026-11-03: 5.8 → 1.4 lane changes per scene, teacher 1.1).
+
+**Verification:**
+- 103 tests pass. Three are new:
+  - the mapping, and a discrete driver file whose choices reach the controller as lane commands and throttle levels;
+  - in the simulator, "keep" with full throttle accelerates in the lane, and choosing the side that exists changes lane;
+  - discrete actions without a controller are refused.
+- `--name rl9 --tiers T1 --actions discrete --check` passed: lessons, validation, and a driver file with throttle levels and `other_side`.
+
+**Not verified:** learning. rl6 and rl7 took about 13M steps to reach the full lesson and about 20M to reach 80% on T1. A discrete policy may learn faster or slower.
+
+**Judged by:** lesson progress as before, then T1 validation against rl7ft's 83.5%, the completed lane changes per episode (rl7ft 1.95), and T1 off-road (rl7ft 22 of 200).
+
+**Command:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl9 --tiers T1 --actions discrete --hours 200`, also in `runs\driver\rl9_start.cmd`.

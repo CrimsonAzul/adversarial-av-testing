@@ -28,6 +28,16 @@ LANE_VALUES = (1.0, 0.0, -1.0)          # class 0 left, 1 keep, 2 right (avtest.
 # lie: 6.7% are hard braking near -1 (d8's data, 820k samples). d8 regressed throttle as one number, and 16 of
 # its 18 reproduced collisions on the T1 dev panel came without braking (LOG.md, 2026-11-03).
 THROTTLE_BINS = (-1.0, -0.7, -0.35, -0.12, 0.0, 0.12, 0.35, 0.7, 1.0)
+# rl9 on (pure RL): the policy chooses a lane (left / keep / right; TacticalController's +1 = left) and one of the
+# THROTTLE_BINS levels, as discrete actions. With a continuous lane output thresholded at +-0.3, rl7ft and rl8 kept
+# crossing the threshold, and the car changed lane twice to four times per episode (LOG.md, 2026-11-24).
+LANE_CHOICES = (1.0, 0.0, -1.0)
+
+
+def discrete_action(action, throttle_bins=THROTTLE_BINS) -> np.ndarray:
+    """(lane command, throttle) for a discrete action (lane choice index, throttle level index)."""
+    lane, throttle = (int(x) for x in np.asarray(action).reshape(2))
+    return np.array([LANE_CHOICES[lane], throttle_bins[throttle]], dtype=np.float32)
 POLICY_ENTRY, META_ENTRY = "tactical_policy.pt", "tactical_meta.json"
 
 
@@ -414,12 +424,15 @@ class PureRLModel:
 
     end_to_end = True
 
-    def __init__(self, ppo, obs_dim: int, mean, var, clip: float, eps: float, steer_rate: float | None = None):
+    def __init__(self, ppo, obs_dim: int, mean, var, clip: float, eps: float, steer_rate: float | None = None,
+                 throttle_bins=None):
         import gymnasium as gym
         self.ppo, self.obs_dim = ppo, int(obs_dim)
         self.mean, self.var = np.asarray(mean, dtype=np.float64), np.asarray(var, dtype=np.float64)
         self.clip, self.eps = float(clip), float(eps)
         self.steer_rate = None if steer_rate is None else float(steer_rate)
+        # rl9 on: discrete actions (lane choice, throttle level), turned into (lane command, throttle) here
+        self.throttle_bins = None if throttle_bins is None else tuple(float(b) for b in throttle_bins)
         self.observation_space = gym.spaces.Box(0.0, 1.0, (self.obs_dim,), np.float32)
         self.history = FrameHistory()
         self.steer = 0.0
@@ -435,6 +448,8 @@ class PureRLModel:
 
     def act_features(self, features) -> np.ndarray:
         action, _ = self.ppo.predict(self.normalise(features), deterministic=True)
+        if self.throttle_bins is not None:
+            return discrete_action(action, self.throttle_bins)
         action = np.clip(np.asarray(action, dtype=np.float32).reshape(2), -1.0, 1.0)
         self.steer = action[0] = slew(self.steer, action[0], self.steer_rate)
         return action
@@ -443,12 +458,13 @@ class PureRLModel:
         return self.act_features(self.history(obs)), None
 
     @staticmethod
-    def save(ppo, obs_rms, clip: float, eps: float, obs_dim: int, path, steer_rate: float | None = None) -> None:
+    def save(ppo, obs_rms, clip: float, eps: float, obs_dim: int, path, steer_rate: float | None = None,
+             throttle_bins=None) -> None:
         """Write the PPO policy, the normalisation (``obs_rms``: VecNormalize.obs_rms) and the steering rate limit
         it was trained with as one driver file."""
         ppo.save(path)
         meta = {"obs_dim": int(obs_dim), "history_steps": HISTORY_STEPS, "clip": float(clip), "eps": float(eps),
-                "steer_rate": steer_rate,
+                "steer_rate": steer_rate, "throttle_bins": None if throttle_bins is None else list(throttle_bins),
                 "mean": np.asarray(obs_rms.mean, dtype=float).tolist(),
                 "var": np.asarray(obs_rms.var, dtype=float).tolist()}
         with zipfile.ZipFile(path, "a") as archive:
@@ -462,7 +478,8 @@ class PureRLModel:
         if meta["history_steps"] != HISTORY_STEPS:
             raise ValueError(f"{path} was trained with a {meta['history_steps']}-step history")
         return cls(PPO.load(str(path), device="cpu"), meta["obs_dim"], meta["mean"], meta["var"], meta["clip"],
-                   meta["eps"], meta.get("steer_rate"))        # files before rl4 have no limit
+                   meta["eps"], meta.get("steer_rate"),        # files before rl4 have no limit
+                   meta.get("throttle_bins"))                 # files before rl9 have continuous actions
 
 
 def is_pure_rl_model(path) -> bool:

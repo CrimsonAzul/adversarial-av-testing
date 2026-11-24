@@ -18,6 +18,10 @@ the default) is the imitation driver d13's controller (lane keeping, emergency b
 lane command towards a side with no lane turned to the other side; "yield" is rl6's, which kept the lane instead.
 "yield_commit" (rl8) adds lane-change commitment with re-arming: a change runs to the new lane once started, and the
 next needs the command back at "keep" first.
+
+--actions discrete (rl9) makes the policy choose a lane (left / keep / right) and one of 9 throttle levels
+(avtest.policy.THROTTLE_BINS) instead of outputting two numbers; the driver file records the levels. It needs a
+controller and starts from random weights (the output layer differs).
 --controller none gives rl1-rl5's end-to-end driver, which steers itself.
 
 --init <run> starts a new run from another run's saved weights, observation statistics and lesson reached (rl7:
@@ -68,13 +72,14 @@ DEFAULTS = {"tiers": ["T1", "T2", "T3"], "tier_weights": [1, 1, 1], "envs": 6, "
             "gae_lambda": 0.95, "clip_range": 0.2, "ent_coef": 0.0, "vf_coef": 0.5, "max_grad_norm": 0.5,
             "target_kl": 0.03, "net": [512, 512, 512], "log_std_init": -0.5, "clip_obs": 10.0,
             "norm_reward": True, "seed": 0, "val_panel": 200, "val_workers": 4, "reward": "progress_go",
-            "steer_rate": None, "controller": "yield_other", "init": None, "init_model": "last", "curriculum": "lessons", "first_lesson": LESSONS[0],
+            "steer_rate": None, "controller": "yield_other", "init": None, "init_model": "last", "actions": "continuous", "curriculum": "lessons", "first_lesson": LESSONS[0],
             "lesson_gates": {"road": 0.8, "traffic": 0.8, "obstacle_beside": 0.7, "obstacle_ahead": 0.7,
                              "lead_brake": 0.7, "cut_in": 0.7},
             "lesson_window": 400, "lesson_patience": 20, "val_patience": 10}
 LESSON_KEYS = ("first_lesson", "lesson_gates", "lesson_window", "lesson_patience", "val_patience")
 # settings of runs whose config.json predates a key (rl1-rl3)
 LEGACY = {"reward": "rl1", "steer_rate": None, "controller": "none", "init": None, "init_model": "last",
+          "actions": "continuous",
           "curriculum": "steps", **{k: None for k in LESSON_KEYS}}
 VAL_KEY = {"T1": "val_t1_success", "T2": "val_success", "T3": "val_t3_success"}
 CONTROLLERS = ("yield_commit", "yield_other", "yield", "guard", "aeb", "plain", "none")
@@ -214,13 +219,16 @@ def init_from(source, out, model: str = "last") -> None:
     write_json(out / "curriculum.json", dict(state, chunks=0, init=source.name, init_model=model))
 
 
-def save_driver(model, venv, path, steer_rate: float | None, controller: str = "none") -> None:
+def save_driver(model, venv, path, steer_rate: float | None, controller: str = "none",
+                actions: str = "continuous") -> None:
     """The policy as a driver file (avtest.policy.PureRLModel) recording its steering rate limit and the controller
     it was trained with (or that none acts on it)."""
     from avtest.policy import PureRLModel
     from avtest.sim import E2E_OBS_DIM
     from avtest.tactical import END_TO_END, stamp_controller
-    PureRLModel.save(model, venv.obs_rms, venv.clip_obs, venv.epsilon, E2E_OBS_DIM, path, steer_rate)
+    from avtest.policy import THROTTLE_BINS
+    PureRLModel.save(model, venv.obs_rms, venv.clip_obs, venv.epsilon, E2E_OBS_DIM, path, steer_rate,
+                     THROTTLE_BINS if actions == "discrete" else None)
     stamp_controller(path, controller_settings(controller) or END_TO_END)
 
 
@@ -246,6 +254,8 @@ def main() -> None:
     p.add_argument("--init", default=None, help="start a new run from this run's weights and lesson (rl7: rl6)")
     p.add_argument("--init-model", choices=("last", "best"), default=DEFAULTS["init_model"],
                    help="with --init: the run's last state, or its best validated checkpoint")
+    p.add_argument("--actions", choices=("continuous", "discrete"), default=DEFAULTS["actions"],
+                   help="discrete: a lane choice and a throttle level (rl9); continuous: two numbers (rl1-rl8)")
     p.add_argument("--lr", type=float, default=None,
                    help="a fixed learning rate in place of the lr_start -> lr_end schedule (fine-tuning)")
     args = p.parse_args()
@@ -259,7 +269,9 @@ def main() -> None:
 
     cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
                curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)),
-               controller=args.controller, init=args.init, init_model=args.init_model)
+               controller=args.controller, init=args.init, init_model=args.init_model, actions=args.actions)
+    if cfg["actions"] == "discrete" and (cfg["controller"] == "none" or cfg["init"]):
+        raise SystemExit("--actions discrete needs a controller and starts from random weights (no --init)")
     if args.lr is not None:
         cfg.update(lr_start=args.lr, lr_end=args.lr)
     if cfg["controller"] != "none" and cfg["steer_rate"] is not None:
@@ -304,7 +316,8 @@ def main() -> None:
         reproducible from the step count."""
         return VecMonitor(SubprocVecEnv([env_fn(tuple(cfg["tiers"]), tuple(cfg["tier_weights"]),
                                                 cfg["seed"] + 1000 * i + steps // 1000, cfg["reward"],
-                                                cfg["steer_rate"], controller_settings(cfg["controller"]))
+                                                cfg["steer_rate"], controller_settings(cfg["controller"]),
+                                                cfg["actions"] == "discrete")
                                          for i in range(cfg["envs"])], start_method="spawn"))
 
     venv = simulators(resume_steps)
@@ -345,7 +358,7 @@ def main() -> None:
             train_s = time.time() - t0
             model.save(out / "model_last.zip")
             venv.save(str(out / "vecnormalize_last.pkl"))
-            save_driver(model, venv, out / "driver_last.zip", cfg["steer_rate"], cfg["controller"])
+            save_driver(model, venv, out / "driver_last.zip", cfg["steer_rate"], cfg["controller"], cfg["actions"])
             if monitor.stopped:
                 print(f"STOP: saved at {model.num_timesteps:,} steps; continue with the same command", flush=True)
                 break
@@ -363,7 +376,7 @@ def main() -> None:
                 label = f"steps_{done:010d}"
                 (out / "checkpoints").mkdir(exist_ok=True)
                 checkpoint = out / "checkpoints" / f"{label}.zip"
-                save_driver(model, venv, checkpoint, cfg["steer_rate"], cfg["controller"])
+                save_driver(model, venv, checkpoint, cfg["steer_rate"], cfg["controller"], cfg["actions"])
                 # the training simulators are closed while validation runs its own (about 350 MB each), then
                 # replaced by fresh ones; PPO starts new episodes on them
                 venv.venv.close()

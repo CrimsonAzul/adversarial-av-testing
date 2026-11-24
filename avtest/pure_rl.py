@@ -58,7 +58,7 @@ import gymnasium as gym
 import numpy as np
 
 from . import scenario as sc, seeds
-from .policy import FrameHistory, slew
+from .policy import LANE_CHOICES, THROTTLE_BINS, FrameHistory, discrete_action, slew
 from .sim import E2E_OBS_DIM, FAILURE_PENALTY, STUCK_WINDOW, AVTestEnv, sensor_config
 
 REWARDS = ("progress_go", "progress_pass", "progress_stall", "progress", "rl1")
@@ -156,7 +156,8 @@ class PureRLEnv(gym.Env):
     steering per step, for the training log."""
 
     def __init__(self, tiers: tuple = ("T1", "T2", "T3"), weights: tuple | None = None, seed: int = 0,
-                 reward: str = "progress_go", steer_rate: float | None = None, controller: dict | None = None):
+                 reward: str = "progress_go", steer_rate: float | None = None, controller: dict | None = None,
+                 discrete: bool = False):
         super().__init__()
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}")
@@ -178,7 +179,11 @@ class PureRLEnv(gym.Env):
         self.history = FrameHistory()
         low = np.concatenate([np.zeros(E2E_OBS_DIM), -np.ones(E2E_OBS_DIM)]).astype(np.float32)
         self.observation_space = gym.spaces.Box(low, np.ones(2 * E2E_OBS_DIM, dtype=np.float32), dtype=np.float32)
-        self.action_space = gym.spaces.Box(-1.0, 1.0, (2,), np.float32)
+        self.discrete = bool(discrete)          # rl9 on: (lane choice, throttle level), for the controller
+        if self.discrete and controller is None:
+            raise ValueError("discrete actions are lane choices: they need a controller")
+        self.action_space = gym.spaces.MultiDiscrete([len(LANE_CHOICES), len(THROTTLE_BINS)]) if self.discrete else \
+            gym.spaces.Box(-1.0, 1.0, (2,), np.float32)
         self.last_outcome = None
 
     def set_difficulty(self, d: float):
@@ -225,6 +230,8 @@ class PureRLEnv(gym.Env):
         return gain
 
     def step(self, action):
+        if self.discrete:
+            action = discrete_action(action)
         action = np.clip(np.asarray(action, dtype=np.float32), -1, 1)
         if self.controller is not None:
             action = np.asarray(self.controller.low_level(self.env.agent, action), dtype=np.float32)
@@ -254,8 +261,8 @@ class PureRLEnv(gym.Env):
 
 
 def env_fn(tiers: tuple, weights: tuple | None, seed: int, reward: str = "progress_go",
-           steer_rate: float | None = None, controller: dict | None = None):
+           steer_rate: float | None = None, controller: dict | None = None, discrete: bool = False):
     def make():
         import torch  # noqa: F401  (before MetaDrive)
-        return PureRLEnv(tiers, weights, seed, reward, steer_rate, controller)
+        return PureRLEnv(tiers, weights, seed, reward, steer_rate, controller, discrete)
     return make

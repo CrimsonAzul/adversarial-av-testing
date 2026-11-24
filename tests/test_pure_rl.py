@@ -260,3 +260,33 @@ def test_commit_change_holds_a_started_change_and_rearms_only_after_keep():
     assert ctl.change is None and ctl.armed
     plain = TacticalController(**OTHER_SIDE_CONTROLLER)                       # without the option: unchanged
     assert [plain.hold_change(car, c) for c in (0.8, 0.1, -0.9)] == [0.8, 0.1, -0.9]
+
+
+def test_a_discrete_driver_file_turns_lane_choices_and_throttle_levels_into_controller_commands(tmp_path):
+    """rl9: the policy outputs (lane choice, throttle level); the driver file records the levels and hands the
+    controller (lane command, throttle): left = +1, keep = 0, right = -1."""
+    import gymnasium as gym
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.running_mean_std import RunningMeanStd
+    from avtest.drivers import SUTDriver
+    from avtest.policy import LANE_CHOICES, THROTTLE_BINS, PureRLModel, discrete_action, load_policy
+    from avtest.tactical import OTHER_SIDE_CONTROLLER, stamp_controller
+    assert np.allclose(discrete_action([0, 8]), [1.0, 1.0]) and np.allclose(discrete_action([1, 4]), [0.0, 0.0])
+    assert np.allclose(discrete_action([2, 0]), [-1.0, -1.0]) and LANE_CHOICES == (1.0, 0.0, -1.0)
+
+    class DiscreteSpaces(Spaces):
+        action_space = gym.spaces.MultiDiscrete([3, len(THROTTLE_BINS)])
+
+    ppo = PPO("MlpPolicy", DiscreteSpaces(), n_steps=64, batch_size=64, seed=0, device="cpu",
+              policy_kwargs={"net_arch": [16]})
+    rms = RunningMeanStd(shape=(2 * 813,))
+    path = tmp_path / "rl9.zip"
+    PureRLModel.save(ppo, rms, 10.0, 1e-8, 813, path, None, THROTTLE_BINS)
+    stamp_controller(path, OTHER_SIDE_CONTROLLER)
+    model = load_policy(path)
+    assert model.throttle_bins == THROTTLE_BINS
+    for k in range(5):
+        lane, throttle = model.predict(np.random.default_rng(k).random(813).astype(np.float32))[0]
+        assert lane in LANE_CHOICES and throttle in THROTTLE_BINS
+    driver = SUTDriver(path)
+    assert not driver.end_to_end and driver.controller is not None
