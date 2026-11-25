@@ -290,3 +290,20 @@ def test_a_discrete_driver_file_turns_lane_choices_and_throttle_levels_into_cont
         assert lane in LANE_CHOICES and throttle in THROTTLE_BINS
     driver = SUTDriver(path)
     assert not driver.end_to_end and driver.controller is not None
+
+
+def test_init_needs_a_run_with_the_same_kind_of_actions(tmp_path):
+    """rl9ft fine-tunes the discrete rl9; a continuous run (rl1-rl8, whose config may predate the key) cannot seed a
+    discrete run, nor the reverse."""
+    from scripts.train_rl import init_actions
+    from avtest.records import write_json
+    discrete, legacy, empty = tmp_path / "rl9", tmp_path / "rl7", tmp_path / "none"
+    for folder in (discrete, legacy, empty):
+        folder.mkdir()
+    write_json(discrete / "config.json", {"actions": "discrete"})
+    write_json(legacy / "config.json", {"reward": "progress_go"})        # no "actions" key: continuous
+    init_actions(discrete, "discrete")
+    init_actions(legacy, "continuous")
+    for source, actions in ((discrete, "continuous"), (legacy, "discrete"), (empty, "discrete")):
+        with pytest.raises(SystemExit):
+            init_actions(source, actions)

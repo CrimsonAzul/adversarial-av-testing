@@ -21,7 +21,7 @@ next needs the command back at "keep" first.
 
 --actions discrete (rl9) makes the policy choose a lane (left / keep / right) and one of 9 throttle levels
 (avtest.policy.THROTTLE_BINS) instead of outputting two numbers; the driver file records the levels. It needs a
-controller and starts from random weights (the output layer differs).
+controller. --init works only between runs with the same kind of actions (rl9ft: from rl9).
 --controller none gives rl1-rl5's end-to-end driver, which steers itself.
 
 --init <run> starts a new run from another run's saved weights, observation statistics and lesson reached (rl7:
@@ -177,6 +177,16 @@ def controller_settings(name: str) -> dict | None:
             "none": None}[name]
 
 
+def init_actions(source, actions: str) -> None:
+    """--init only between runs whose policies have the same outputs: a continuous run's weights do not fit a
+    discrete policy, and the reverse."""
+    if not (source / "config.json").exists():
+        raise SystemExit(f"{source} has no config.json")
+    theirs = dict(LEGACY, **read_json(source / "config.json"))["actions"]
+    if theirs != actions:
+        raise SystemExit(f"{source.name} has {theirs} actions; --init needs a run with {actions} actions")
+
+
 def init_from(source, out, model: str = "last") -> None:
     """Copy a run's weights, observation statistics and lesson reached into the new run folder ``out``, which must
     not hold a model yet; the lesson's chunk count starts again from 0. ``model`` "best" takes model_best.zip (the
@@ -270,8 +280,10 @@ def main() -> None:
     cfg = dict(DEFAULTS, envs=args.envs, reward=args.reward, steer_rate=args.steer_rate or None,
                curriculum=args.curriculum, tiers=sorted(set(args.tiers)), tier_weights=[1] * len(set(args.tiers)),
                controller=args.controller, init=args.init, init_model=args.init_model, actions=args.actions)
-    if cfg["actions"] == "discrete" and (cfg["controller"] == "none" or cfg["init"]):
-        raise SystemExit("--actions discrete needs a controller and starts from random weights (no --init)")
+    if cfg["actions"] == "discrete" and cfg["controller"] == "none":
+        raise SystemExit("--actions discrete needs a controller")
+    if cfg["init"]:
+        init_actions(ROOT / "runs/driver" / cfg["init"], cfg["actions"])
     if args.lr is not None:
         cfg.update(lr_start=args.lr, lr_end=args.lr)
     if cfg["controller"] != "none" and cfg["steer_rate"] is not None:
