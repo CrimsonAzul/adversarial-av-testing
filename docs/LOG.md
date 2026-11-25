@@ -2644,3 +2644,9 @@ The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11
 - rl9ft had not finished its first chunk (1M steps, about an hour), so nothing was saved and no time on the step count was lost.
 - Restarted by Claude at the author's request ("continue … the latest driver you worked on") at 12:16 with `runs\driver\rl9ft_start.cmd`. It starts again from rl9's best checkpoint.
 - The laptop was on battery (64%) at the restart.
+
+**2026-11-25, rl9ft's first validation, at 18,026,496 steps (14:22): T1 95.0%.**
+- T1 190/200 (collision 2, off-road 6, stuck 2); T2 86.0%; T3 59.0%. rl9 at 16M: T1 188/200 (collision 5, off-road 5, stuck 2); T2 86.5%; T3 55.5%.
+- The 3,749 training episodes of the same million steps succeeded 96.5%. That is not the validation panel.
+- Wilson 95% intervals: 190/200 is 91.0–97.3%, 188/200 is 89.8–96.5%. Two more scenes is inside the noise of one validation. The log keeps no per-scene outcomes, so it can't say whether rl9ft fixed rl9's failed scenes or traded them for others.
+- By the criteria above this is one validation, not several, so it doesn't yet count as better than rl9. model_best.zip is now this checkpoint (checkpoints/steps_0018026496.zip).
