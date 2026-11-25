@@ -2620,3 +2620,20 @@ The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11
 - 188/200 has a 95% Wilson interval of about 90–96.5%.
 - That 94.0% is also the best of 8 validations, so it is optimistic.
 - A driver whose true rate is 94% essentially never passes the gate, so a qualification attempt now would be wasted.
+
+## 2026-11-25 — rl9ft: fine-tunes rl9's best at a fixed learning rate of 3e-5
+
+**Why:** rl9 stopped at 94.0% on T1 with its learning rate still at 2.6e-4. rl7ft did the same for rl7 (80.5% → 83.5%, collisions 8 → 1).
+
+**Change:** `--init` now accepts a run with the same kind of actions (discrete from discrete, continuous from continuous) and refuses the others. Before, discrete runs refused `--init` altogether. Test: `test_init_needs_a_run_with_the_same_kind_of_actions`.
+
+**Check:** `--check` started from rl9's best (16,023,552 steps) at 3e-5 and validated. It was killed partway when the author took the laptop; the rerun resumed from its last checkpoint and finished.
+
+**Run:** started by Claude at the author's request ("go") at 09:41 on 2026-11-25, in its own window (`runs\driver\rl9ft_start.cmd`):
+
+    .venv\Scripts\python.exe -m scripts.train_rl --name rl9ft --tiers T1 --actions discrete --init rl9 --init-model best --lr 3e-5 --hours 200
+
+**Judged against rl9's 94.0%** (188/200; collision 5, off-road 5, stuck 2):
+- Better only if T1 validation stays above 94.0% over several validations, not on one: 200 scenes cannot separate 94% from 96%.
+- Stop if T1 falls 5 points or more below 94.0% (under 89%) at two validations in a row.
+- Whichever checkpoint is chosen is re-measured on scenes that played no part in choosing it, before any qualification attempt.
