@@ -2589,3 +2589,34 @@ Script: `compare_rl8.py` and `trace_rl8.py` in the session scratchpad.
 **Judged by:** lesson progress as before, then T1 validation against rl7ft's 83.5%, the completed lane changes per episode (rl7ft 1.95), and T1 off-road (rl7ft 22 of 200).
 
 **Command:** `.\.venv\Scripts\python.exe -m scripts.train_rl --name rl9 --tiers T1 --actions discrete --hours 200`, also in `runs\driver\rl9_start.cmd`.
+
+## 2026-11-25 — rl9: 94.0% on T1 validation at 16M steps; stopped
+
+rl9 was started by the author on 2026-11-24 at about 12:50. It stopped once on the evening of 2026-11-24, between 19:25 and 20:04, during the 7M-step chunk. Its console window was gone and the Claude app restarted at 19:50; Windows recorded no restart, sleep or crash. It was resumed from 6.0M steps at about 20:55.
+
+The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11-25; rl9 saved at 16,553,952 steps.
+
+**Lessons:** all passed by 1,879,950 steps (rl6 and rl7: about 13M).
+
+**Validation**, 200 scenes per tier:
+
+| Steps | T1 | T1 failures (collision / off-road / stuck) | T2 | T3 |
+|---|---|---|---|---|
+| 2M | 80.5% | 7 / 27 / 5 | 73% | 48% |
+| 4M | 82.5% | 10 / 21 / 4 | 80% | 48% |
+| 6M | 85.0% | 5 / 21 / 4 | 75% | 56% |
+| 8M | 89.0% | 4 / 14 / 4 | 82% | 52% |
+| 10M | 87.5% | 6 / 13 / 6 | 80% | 54% |
+| 12M | 92.0% | 6 / 5 / 5 | 84% | 58% |
+| 14M | 91.0% | 2 / 14 / 2 | 85% | 53% |
+| 16M | **94.0%** | 5 / 5 / 2 | 86% | 56% |
+
+- `model_best.zip` is the 16.0M checkpoint.
+- **Training episodes:** success 81% → 94%, off-road 13% → 3%, collisions 2–5%, stuck 1–5%.
+- **Speed:** about 280 steps/s.
+- **Learning rate:** still 2.6e-4 (the schedule reaches 3e-5 at 100M). rl7 drifted down after 19.5M at a similar rate.
+
+**Against the gate** (≥ 98% on 500 qualification scenes, Wilson lower bound ≥ 0.96):
+- 188/200 has a 95% Wilson interval of about 90–96.5%.
+- That 94.0% is also the best of 8 validations, so it is optimistic.
+- A driver whose true rate is 94% essentially never passes the gate, so a qualification attempt now would be wasted.
