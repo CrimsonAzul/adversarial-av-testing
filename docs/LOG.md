@@ -2657,3 +2657,8 @@ The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11
 - All three validations so far (190, 193, 192) are above rl9's 188. That's the first consistent sign that rl9ft is better, though each one alone is within noise. Off-road fell from rl9's 5 to 2–3; collisions vary between 2 and 5.
 - T1 has stayed at 95–96.5% for three validations, which looks like a plateau. A true rate of 96% essentially never passes the gate, and even 98% passes only 58% of the time.
 - The 21M→22M chunk ran at 216 steps/s, against 253–270 before. The laptop was on mains power (100%).
+
+**2026-11-25, rl9ft paused until midnight.** At the author's request ("stop it for now and plan it to run at midnight"):
+- Claude stopped it at 20:01 with the run's STOP file. It saved at 22,513,584 steps and exited, so no training was lost. The STOP file was removed afterwards, since the script doesn't clear it on start.
+- A one-time Windows scheduled task, "rl9ft midnight start", runs `runs\driver\rl9ft_start.cmd` at 00:00 on 2026-11-26 in the author's session, in its own window. It resumes from the 22.5M save.
+- Task settings: it may start and keep running on battery, has no time limit (the default is 72 hours, which would cut the run) and runs at normal priority (the default is below normal). It doesn't wake the laptop, and it doesn't start later if midnight is missed.
