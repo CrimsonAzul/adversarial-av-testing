@@ -2637,3 +2637,10 @@ The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11
 - Better only if T1 validation stays above 94.0% over several validations, not on one: 200 scenes cannot separate 94% from 96%.
 - Stop if T1 falls 5 points or more below 94.0% (under 89%) at two validations in a row.
 - Whichever checkpoint is chosen is re-measured on scenes that played no part in choosing it, before any qualification attempt.
+
+**2026-11-25, rl9ft lost to an unexpected shutdown; restarted.**
+- The laptop went down without a clean shutdown and restarted at 10:23. Windows dates the shutdown 09:54:46, but files were still being written at 10:00, so it happened between then and 10:23.
+- Windows recorded no crash code, no sleep and no power-button press (Kernel-Power 41, BugcheckCode 0). That points to a power cut or a hard freeze. The cause is not known.
+- rl9ft had not finished its first chunk (1M steps, about an hour), so nothing was saved and no time on the step count was lost.
+- Restarted by Claude at the author's request ("continue … the latest driver you worked on") at 12:16 with `runs\driver\rl9ft_start.cmd`. It starts again from rl9's best checkpoint.
+- The laptop was on battery (64%) at the restart.
