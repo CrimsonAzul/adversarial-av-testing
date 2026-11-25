@@ -2650,3 +2650,10 @@ The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11
 - The 3,749 training episodes of the same million steps succeeded 96.5%. That is not the validation panel.
 - Wilson 95% intervals: 190/200 is 91.0–97.3%, 188/200 is 89.8–96.5%. Two more scenes is inside the noise of one validation. The log keeps no per-scene outcomes, so it can't say whether rl9ft fixed rl9's failed scenes or traded them for others.
 - By the criteria above this is one validation, not several, so it doesn't yet count as better than rl9. model_best.zip is now this checkpoint (checkpoints/steps_0018026496.zip).
+
+**2026-11-25, rl9ft at 20M and 22M steps: T1 96.5% and 96.0%.**
+- 20,029,440 steps (16:36): T1 193/200 (collision 2, off-road 3, stuck 2); T2 88.0%; T3 58.0%. model_best.zip is now this checkpoint.
+- 22,032,384 steps (19:08): T1 192/200 (collision 5, off-road 2, stuck 1); T2 88.5%; T3 63.0%.
+- All three validations so far (190, 193, 192) are above rl9's 188. That's the first consistent sign that rl9ft is better, though each one alone is within noise. Off-road fell from rl9's 5 to 2–3; collisions vary between 2 and 5.
+- T1 has stayed at 95–96.5% for three validations, which looks like a plateau. A true rate of 96% essentially never passes the gate, and even 98% passes only 58% of the time.
+- The 21M→22M chunk ran at 216 steps/s, against 253–270 before. The laptop was on mains power (100%).
