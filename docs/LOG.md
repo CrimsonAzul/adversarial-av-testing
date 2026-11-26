@@ -2714,3 +2714,40 @@ The scheduled task started rl9ft at 00:00 as planned (task state: running), and 
   - In 4 of the 6 the car was already holding 0.1 m right of the lane centre beforehand.
   - The next thing to check is whether the controller can hold a curve while braking at 45–60 km/h; it was tuned and scaled for steady speed. This is a hypothesis, not a finding.
 - **Decision:** the cap stays in the code as a negative result, off by default. It is not a reason to retrain.
+
+**2026-11-26, can the controller hold a curve while braking? Yes. The off-road exits come from cornering speed.** At the author's request ("Yes, check it"):
+
+1. **Intervention replays.** Each of the six off-road exits (rl9ft's #9, #17, #111; the capped copy's #9, #82, #163) was driven exactly as in the failure until 3 s or 5 s before the exit. From there one thing changed. 12 replays per variant:
+
+   | Variant | Replays that no longer left the road |
+   |---|---|
+   | No braking from the network (coast instead) | 2 |
+   | Hold the speed it had at that point | 5 |
+   | Steering not scaled down above 40 km/h | 2 |
+
+   Braking is not the cause, and more steering doesn't fix it.
+2. **Lane keeping in 60 completed scenes** (13,331 steps above 20 km/h):
+   - Straight lanes: mean offset −0.006 m.
+   - Curves: +0.063 m towards the outside on average (95th percentile +0.29 m). At 50–60 km/h it is +0.10 m while braking against +0.09 m without.
+   - Braking does not push the car outwards.
+3. **The 60 km/h teacher through rl9ft's own controller** (OTHER_SIDE_CONTROLLER) completes all five scenes: #9, #17, #82, #111, #163. The controller can hold these roads when the teacher picks the speed and lane.
+4. **Cornering speed on the exit curves** (radius 25–31 m; lateral acceleration v²/r on the lane's radius):
+
+   | Scene | rl9ft (outcome, speed, peak lateral accel) | Teacher on the same curve |
+   |---|---|---|
+   | #9 | off-road, up to 53 km/h, 7.9 m/s² | 29 km/h, 3.0 m/s² |
+   | #17 | off-road, up to 66 km/h, 10.7 m/s² | 30 km/h, 3.0 m/s² |
+   | #82 | success, up to 52 km/h, 8.4 m/s² | 32 km/h, 3.2 m/s² |
+   | #111 | off-road, up to 75 km/h, 18.3 m/s² | 30 km/h, 3.0 m/s² |
+   | #163 | collision, up to 61 km/h, 9.8 m/s² | 32 km/h, 3.0 m/s² |
+
+   The teacher limits its speed to √(3.0 m/s² × radius), braking in time for curves within 120 m (`CautiousRoadIDMPolicy.curve_limit_kmh`). rl9ft has no such limit, and its reward doesn't charge for cornering speed.
+
+**Finding.** rl9ft takes tight curves at 2.6–6 times the teacher's lateral acceleration. Usually the controller still copes. It runs off the outside edge when a tight left curve comes together with any of:
+- a narrow outer lane: 3.07–3.15 m, leaving the car 0.61–0.65 m each side (#9, #82);
+- a lane change towards the outer lane (#111, #163);
+- an entry above 60 km/h (#17, #111).
+
+The 60 km/h cap addressed only the last of these, which is why it fixed #17 and #111 and nothing else.
+
+**Next single change (proposed):** a curve speed limit on the driver's throttle, using the teacher's rule (lateral acceleration limit, braking ahead of curves). Add it as a controller option, off by default, and test it on rl9ft's best without retraining. The cap showed that a limit bolted on at test time can swap failures, so if this one helps, train with it in the loop.
