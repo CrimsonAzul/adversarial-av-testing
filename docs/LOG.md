@@ -2783,3 +2783,28 @@ The 60 km/h cap addressed only the last of these, which is why it fixed #17 and 
 - Better only if T1 stays above 96.5% (193/200) over several validations, with fewer off-road exits and lower cornering peaks.
 - Record the time it costs (mean success time) alongside.
 - Stop if T1 is under 89% at two validations in a row.
+
+## 2026-11-26 — rl10: rl9ft's best with a cornering cost in the reward
+
+At the author's request ("yes": build the cornering reward and start rl10, stopping rl9ft).
+
+**Change:** reward `progress_corner` in `avtest/pure_rl.py`: `progress_go` minus `corner_cost` per step, which is CORNER_COST (0.1) per m/s² that speed² / lane radius exceeds CORNER_A0 (5 m/s²) on a curved lane, and nothing on straight lanes. The sizing is in the proposal above. `--reward progress_corner` in `scripts/train_rl.py`.
+
+**Tests:**
+- `test_cornering_cost_charges_only_lateral_acceleration_above_a0_on_curves`: zero at 44 km/h on a 30 m curve; 0.143 at 50 km/h; 1.107 at 75 km/h on 27 m; zero on a straight lane.
+- `test_progress_corner_is_progress_go_minus_the_cornering_cost`: three curves, d17 steering at full throttle. Every step pays exactly progress_go minus corner_cost, and the run is charged more than 1 in total.
+- The pure-RL and reward tests pass (19).
+
+**Check:** `--check` started from rl9ft's best at 20,029,440 steps in the last lesson ("full") with the new reward, then validated and saved.
+
+**rl9ft stopped:** at 08:20 with the STOP file; it saved at 28,615,344 steps and the STOP file was removed. Its best is still the 20M checkpoint (sha256 bf32219…), which rl10 starts from.
+
+**Run:** started by Claude at 08:20 on 2026-11-26, in its own window (`runs\driver\rl10_start.cmd`):
+
+    .venv\Scripts\python.exe -m scripts.train_rl --name rl10 --tiers T1 --actions discrete --init rl9ft --init-model best --lr 3e-5 --reward progress_corner --hours 200 --no-stop
+
+**Judged** against rl9ft's best on the same panel (193/200; collision 2, off-road 3, stuck 2):
+- Better only if T1 stays above 96.5% over several validations, with fewer off-road exits.
+- Cornering peaks are re-measured as above. Mean success time is reported with them.
+- Stop if T1 is under 89% at two validations in a row.
+- Whichever checkpoint is chosen is re-measured on scenes that played no part in choosing it, before any qualification attempt.

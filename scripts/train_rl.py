@@ -249,7 +249,8 @@ def main() -> None:
     p.add_argument("--envs", type=int, default=DEFAULTS["envs"])
     p.add_argument("--check", action="store_true", help="tiny run through every step (2 chunks), then exits")
     p.add_argument("--until", type=int, default=None, help="stop once this many steps are done (default: no limit)")
-    p.add_argument("--reward", choices=("progress_go", "progress_pass", "progress_stall", "progress", "rl1"),
+    p.add_argument("--reward", choices=("progress_corner", "progress_go", "progress_pass", "progress_stall", "progress",
+                                        "rl1"),
                    default=DEFAULTS["reward"],
                    help="training reward (avtest.pure_rl); the others are kept to reproduce rl4, rl3, rl2 and rl1")
     p.add_argument("--tiers", nargs="+", choices=("T1", "T2", "T3"), default=DEFAULTS["tiers"],

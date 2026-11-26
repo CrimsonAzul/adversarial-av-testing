@@ -205,3 +205,59 @@ def test_holding_the_brake_on_a_clear_path_costs_more_than_releasing_it():
         assert np.allclose(half[:-1], -1.5 * STALL_COST, atol=0.02), half[:5]
     finally:
         env.close()
+
+
+def test_cornering_cost_charges_only_lateral_acceleration_above_a0_on_curves():
+    """progress_corner: CORNER_COST per m/s² of speed² / radius above CORNER_A0 on a curved lane, nothing on a
+    straight one (LOG.md, 2026-11-26)."""
+    from types import SimpleNamespace
+    from metadrive.component.lane.circular_lane import CircularLane
+    from avtest.pure_rl import CORNER_A0, CORNER_COST, corner_cost
+    curve = CircularLane.__new__(CircularLane)
+    curve.radius = 30.0
+    car = lambda kmh, lane=curve: SimpleNamespace(lane=lane, speed_km_h=kmh)
+    assert (CORNER_A0, CORNER_COST) == (5.0, 0.1)
+    assert corner_cost(car(44.0)) == 0.0                                        # 4.98 m/s²
+    assert abs(corner_cost(car(50.0)) - 0.1 * ((50 / 3.6) ** 2 / 30 - 5)) < 1e-9 and 0.14 < corner_cost(car(50.0)) < 0.15
+    curve.radius = 27.0
+    assert 1.1 < corner_cost(car(75.0)) < 1.11                                  # 16.1 m/s²
+    assert corner_cost(car(120.0, lane=SimpleNamespace(radius=27.0))) == 0.0     # not a curved lane
+
+
+def test_progress_corner_is_progress_go_minus_the_cornering_cost():
+    """On three curves at d17's steering and full throttle, progress_corner pays exactly progress_go minus
+    corner_cost at every step, and charges something."""
+    from avtest.pure_rl import corner_cost
+    names = [p.name for p in sc.PARAMS]
+    theta = np.full(len(names), 0.5)
+    for name, x in {"block_1": 0.75, "block_2": 0.75, "block_3": 0.75, "traffic_density": 0.0,
+                    "event": 0.75, "event_ahead": 1.0, "event_lane": 0.9}.items():
+        theta[names.index(name)] = x
+    scene = sc.decode(theta, seeds.draw(np.random.default_rng(0), "train"), "T1")
+    assert scene.values["map"] == "CCC"
+    d17 = SUTDriver("models/sut.zip")
+    runs = {}
+    for reward in ("progress_go", "progress_corner"):
+        env = PureRLEnv(reward=reward)
+        costs = []
+        try:
+            reckless = D17Steering(d17, "reckless")
+            env.env.load(scene)
+            obs, _ = env.env.reset()
+            env.history.reset()
+            env.steer, env.steer_change, env.steps, env.passing = 0.0, 0.0, 0, None
+            reckless.start(env.env)
+            rewards = []
+            while True:
+                obs, r, term, trunc, info = env.step(reckless.act(env.env, obs[:813]))
+                rewards.append(r)
+                costs.append(0.0 if term or trunc else corner_cost(env.env.agent))
+                if term or trunc:
+                    break
+        finally:
+            env.close()
+        runs[reward] = (np.array(rewards), np.array(costs))
+    go, corner = runs["progress_go"][0], runs["progress_corner"][0]
+    assert len(go) == len(corner)
+    assert np.allclose(go - corner, runs["progress_corner"][1], atol=1e-5)
+    assert runs["progress_corner"][1].sum() > 1.0, runs["progress_corner"][1].sum()

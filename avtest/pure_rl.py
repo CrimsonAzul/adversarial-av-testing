@@ -6,6 +6,12 @@ The network sees what d17 sees, the 813 sensor values with the lane model and th
 rl4 the steering moves at most ``steer_rate`` per step (avtest.policy.slew), in training and in the driver file.
 
 Rewards (``reward``); all give +20 for arriving and -30 for being stuck or timing out:
+- ``"progress_corner"`` (rl10): ``"progress_go"`` minus a cornering cost on curved lanes, CORNER_COST per m/s² that
+  the lateral acceleration (speed² / lane radius) exceeds CORNER_A0, per step (``corner_cost``). rl9ft left the
+  road on 25-31 m curves taken at 7.9-18.3 m/s². On the curves of 100 T1 scenes it completed, it peaked at
+  5.9 m/s² (median) and 8.5 (95th percentile). The cost would charge it 2.6 per episode on average, under 1% of
+  its return, against 1 off-road penalty in about 67 scenes (LOG.md, 2026-11-26). The driver sees the lane 40 m
+  ahead (the lane model) and chooses its curve speeds itself: no limit is imposed.
 - ``"progress_go"`` (from rl5): ``"progress_pass"`` with a standstill cost that grows with brake pressure:
   0.3 per step with the brake released, up to 0.6 with it fully applied. Every run so far ended many episodes
   standing still with a clear path and the brake held (rl4: 21 of 116 traffic-lesson replays, with and without
@@ -61,7 +67,9 @@ from . import scenario as sc, seeds
 from .policy import LANE_CHOICES, THROTTLE_BINS, FrameHistory, discrete_action, slew
 from .sim import E2E_OBS_DIM, FAILURE_PENALTY, STUCK_WINDOW, AVTestEnv, sensor_config
 
-REWARDS = ("progress_go", "progress_pass", "progress_stall", "progress", "rl1")
+REWARDS = ("progress_corner", "progress_go", "progress_pass", "progress_stall", "progress", "rl1")
+GO_REWARDS = ("progress_corner", "progress_go")                     # the standstill cost grows with brake pressure
+PASS_REWARDS = GO_REWARDS + ("progress_pass",)                      # passing hint; a timeout ends as a failure
 PROGRESS_POINTS_PER_M = 1.0
 PROGRESS_CAP_KMH = 60.0       # the road's cruise speed (the 60 km/h SUT and references)
 CRASH_PENALTY = 10.0          # collision or off-road; stuck and timeout keep sim.FAILURE_PENALTY (30)
@@ -70,6 +78,8 @@ STALL_CLEAR_M = 25.0          # nothing in the ego's path within this bumper gap
 STALL_COST = FAILURE_PENALTY / STUCK_WINDOW     # 0.3 per step: the stuck penalty, paid while the stop lasts
 PASS_AHEAD_M = 60.0           # a stopped vehicle or object this near in the ego's lane blocks it
 PASS_POINTS_PER_M = 3.0       # per metre sideways towards the free lane; a change across 3-4 m lanes earns 4.5-6
+CORNER_A0 = 5.0               # m/s²: lateral acceleration on a curve that costs nothing
+CORNER_COST = 0.1             # per m/s² above CORNER_A0, per step: 30 m curve at 50 km/h 0.14, at 44 km/h 0
 LESSONS = ("road", "traffic", "obstacle_beside", "obstacle_ahead", "lead_brake", "cut_in", "full")
 LESSON_REVIEW = 0.3           # share of episodes drawn from earlier lessons
 
@@ -85,6 +95,16 @@ def stall_cost(vehicle, brake: float = 0.0) -> float:
     from .tactical import TacticalController
     clear = TacticalController.time_to_collision(vehicle, STALL_CLEAR_M)[1] == float("inf")
     return STALL_COST * (1.0 + float(np.clip(brake, 0.0, 1.0))) if clear else 0.0
+
+
+def corner_cost(vehicle) -> float:
+    """progress_corner: CORNER_COST per m/s² that the ego's lateral acceleration on its lane's curve, speed² /
+    radius, exceeds CORNER_A0; 0 on a straight lane."""
+    from metadrive.component.lane.circular_lane import CircularLane
+    lane = vehicle.lane
+    if not isinstance(lane, CircularLane):
+        return 0.0
+    return CORNER_COST * max(0.0, (vehicle.speed_km_h / 3.6) ** 2 / lane.radius - CORNER_A0)
 
 
 def free_lane(vehicle):
@@ -244,16 +264,18 @@ class PureRLEnv(gym.Env):
             self.last_outcome = info["outcome"]
             keep.update(event=self.env.scenario.values["event"] if self.env.events else "none",
                         lesson=self.episode_lesson, steer_change=self.steer_change / self.steps)
-            if self.reward in ("progress_go", "progress_pass"):     # a timeout is a failure, not a cut-off
+            if self.reward in PASS_REWARDS:                         # a timeout is a failure, not a cut-off
                 terminated, truncated = True, False
         elif self.reward != "rl1":
             speed = self.env.agent.speed_km_h
             if speed > PROGRESS_CAP_KMH:
                 reward *= PROGRESS_CAP_KMH / speed
             if self.reward != "progress":
-                reward -= stall_cost(self.env.agent, -float(action[1]) if self.reward == "progress_go" else 0.0)
-            if self.reward in ("progress_go", "progress_pass"):
+                reward -= stall_cost(self.env.agent, -float(action[1]) if self.reward in GO_REWARDS else 0.0)
+            if self.reward in PASS_REWARDS:
                 reward += self.pass_hint()
+            if self.reward == "progress_corner":
+                reward -= corner_cost(self.env.agent)
         return self.history(obs), reward, terminated, truncated, keep
 
     def close(self):
