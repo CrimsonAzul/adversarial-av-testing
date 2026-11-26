@@ -2757,3 +2757,29 @@ The 60 km/h cap addressed only the last of these, which is why it fixed #17 and 
 - `runs\driver\rl9ft_start.cmd` now adds `--no-stop`, so the session doesn't end itself on a validation plateau (val_patience 10; the best, at 20M, was 4 validations old). It trains until stopped with the STOP file or the 200-hour budget runs out. `--no-stop` is not a run setting, so it is still the same run.
 - Claude restarted it at 08:01 on 2026-11-26, in its own window. It resumes from 28,363,344 steps, same settings (fixed learning rate 3e-5, reward progress_go).
 - Expectation, from the evidence so far: T1 has stayed at 93–96.5% over 8M steps at this learning rate. Nothing in the reward charges for cornering speed, and off-road is rare (3 of 200 validation scenes), so the learning signal against fast cornering is weak.
+
+**2026-11-26, proposal: a cornering cost in the reward (pure RL), not built yet.** At the author's request ("Yes, propose one"):
+
+**What the driver can know.** Its observation includes the lane model: the lane's centre line out to 40 m ahead, plus the lane width and the number of lanes. A tight curve is visible about 2.6 s ahead at 55 km/h.
+
+**How hard rl9ft corners** in 100 T1 validation scenes it completes. 164 curve passages of at least 1 s; lateral acceleration v²/r on the curved lane the ego is in:
+- Peak per passage: median 5.9 m/s², 95th percentile 8.5, maximum 10.4.
+- 70% of passages peak above 5 m/s², 48% above 6 and 13% above 8.
+- By radius: under 30 m, median 50 km/h and 7.4 m/s²; 30–40 m, 54 km/h and 6.5; 40–50 m, 59 km/h and 5.9; 50–70 m, 61 km/h and 5.2.
+- The off-road exits peaked at 7.9, 8.4, 9.8, 10.7 and 18.3 m/s². That overlaps the completed scenes, so a cost on extreme cornering alone would miss most of them. What they lacked was margin: fast cornering plus a narrow outer lane, a lane change, or an entry above 60 km/h.
+
+**Proposed reward, `progress_corner`:** `progress_go` minus `c · max(0, a − a0)` per step on curved lanes, with a = speed² / lane radius.
+- **Settings: c = 0.1 per m/s² per step, a0 = 5 m/s².** On rl9ft's current driving this would cost 2.6 per completed episode on average (95th percentile 7.6, maximum 9.2), less than 1% of its mean return (about 318). So it should leave the rest of the policy alone. 81% of episodes would be charged something.
+- **Examples:** a 30 m curve at 50 km/h (6.4 m/s²) costs 0.14 per step, against about 1.4 per step of progress. At 44 km/h it costs nothing. A 27 m curve at 75 km/h (16 m/s²) costs 1.1 per step, as much as the progress it earns.
+- **Why a per-step cost:** it is far denser than the off-road penalty, which the driver met in 3 of 200 validation scenes. a0 comes from rl9ft's own driving, not from the teacher's 3.0 m/s². The driver still chooses its curve speeds itself.
+- **Alternatives:** c = 0.05 halves every figure. a0 = 6 charges 64% of episodes, 1.0 on average.
+
+**Proposed run, rl10:**
+- Fine-tune of rl9ft's best (20M, 193/200), same settings as rl9ft (fixed learning rate 3e-5, discrete actions, same controller). The reward is the only change.
+- Tests before starting: the cost is zero on straight lanes and below a0, and has the right value at a sample point.
+- rl9ft is running now (since 08:01). rl10 needs the machine, so rl9ft would have to be stopped first.
+
+**Judged** against rl9ft on the same panel:
+- Better only if T1 stays above 96.5% (193/200) over several validations, with fewer off-road exits and lower cornering peaks.
+- Record the time it costs (mean success time) alongside.
+- Stop if T1 is under 89% at two validations in a row.
