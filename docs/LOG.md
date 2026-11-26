@@ -2751,3 +2751,9 @@ The scheduled task started rl9ft at 00:00 as planned (task state: running), and 
 The 60 km/h cap addressed only the last of these, which is why it fixed #17 and #111 and nothing else.
 
 **Next single change (proposed):** a curve speed limit on the driver's throttle, using the teacher's rule (lateral acceleration limit, braking ahead of curves). Add it as a controller option, off by default, and test it on rl9ft's best without retraining. The cap showed that a limit bolted on at test time can swap failures, so if this one helps, train with it in the loop.
+
+**2026-11-26, rl9ft resumed; no curve speed limit.** The author's decision: "no keep training it until it passes it on its own, dont use imitation learning".
+- No controller-side curve limit and no teacher rule. The driver has to learn cornering speed from its own reward. The `max_kmh` option stays off.
+- `runs\driver\rl9ft_start.cmd` now adds `--no-stop`, so the session doesn't end itself on a validation plateau (val_patience 10; the best, at 20M, was 4 validations old). It trains until stopped with the STOP file or the 200-hour budget runs out. `--no-stop` is not a run setting, so it is still the same run.
+- Claude restarted it at 08:01 on 2026-11-26, in its own window. It resumes from 28,363,344 steps, same settings (fixed learning rate 3e-5, reward progress_go).
+- Expectation, from the evidence so far: T1 has stayed at 93–96.5% over 8M steps at this learning rate. Nothing in the reward charges for cornering speed, and off-road is rare (3 of 200 validation scenes), so the learning signal against fast cornering is weak.
