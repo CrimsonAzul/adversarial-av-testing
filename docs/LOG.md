@@ -2678,3 +2678,26 @@ The scheduled task started rl9ft at 00:00 as planned (task state: running), and 
 - model_best.zip is still the 20M checkpoint (193/200; sha256 bf32219…). The 27.5M checkpoint equals it but doesn't beat it.
 - The 23.5M→24.5M chunk ran at 162 steps/s, against 216–296 for the others.
 - By the criterion set yesterday evening (stop if T1 hasn't gone above 96.5% by morning, then trace the remaining failures), rl9ft has plateaued. It is still running; stopping it is the author's call.
+
+**2026-11-26, rl9ft stopped; its failures traced.** At the author's request ("Yes, stop it"):
+- Claude stopped rl9ft at 07:17 with the STOP file. It saved at 28,363,344 steps, and the STOP file was then removed.
+
+**Per-scene check.** rl9ft's best (20M) and rl9's best (16M) were run on the 200 T1 validation scenes, with each failure replayed and tried with the reference driver:
+- The results match the training validation exactly: rl9ft 193/200 (collision 2, off-road 3, stuck 2), rl9 188/200 (collision 5, off-road 5, stuck 2).
+- Every failure reproduced on replay, and idm60 completes every failed scene, so all are valid failures.
+- rl9ft fixed 9 of rl9's 12 failed scenes and failed 4 new ones (#0, #9, #17, #163). Both fail #6, #111 and #168.
+- Per-scene results: `runs/diagnose/rl9ft20M_t1_val.json`, `runs/diagnose/rl9_16M_t1_val.json`. Step-by-step traces: `runs/diagnose/traces/rl9ft20M_<scene>.json`.
+
+**rl9ft's seven failures, by cause:**
+1. **Off-road leaving a curve on the outside, 3 (#9, #17, #111).**
+   - Each car left over the right edge (white line and sidewalk) as a curve began, just after passing a braking lead car.
+   - Each had been above 60 km/h within the last 5 s: peaks of 68, 67 and 80 km/h. It left the road at 52, 57 and 62 km/h.
+   - The controller was tuned at 60 km/h, and it scales steering down above 40 km/h. The progress reward stops paying above 60 km/h, but nothing stops the driver going faster.
+2. **Stuck behind a warning triangle, 2 (#6, #168; rl9 fails both).**
+   - The car approached the triangle in its own lane while emergency braking slowed it. At walking pace it switched between left, keep and right every 0.4–1.6 s and never finished a lane change.
+   - It crept to 1.5 m from the triangle, where emergency braking holds the brake. The right lane was free in both scenes.
+3. **Collisions with traffic around a lane change, 2.**
+   - **#0:** two-lane road, a car 6 m behind at 51 km/h. The network braked fully, apparently to drop in behind a truck in the right lane; the guard refused that change. The controller's escape rule switched between full throttle and the network's braking from step to step. When escape stopped applying, the car braked from 52 to 35 km/h and was hit from behind.
+   - **#163:** the side guard released a change to the right while a car was alongside (1 m ahead, 12 km/h slower). The guard's prediction lets the car's offset close over 3 s, but the car actually moved 1.5 m sideways in 0.9 s. It hit the other car's front.
+
+**Next single change (proposed): a 60 km/h speed cap.** Off-road is the largest group. Test the cap as a controller option, off by default, on rl9ft's best on the same 200 scenes before any retraining. It should remove the off-road exits without new failures elsewhere.
