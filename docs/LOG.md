@@ -2808,3 +2808,22 @@ At the author's request ("yes": build the cornering reward and start rl10, stopp
 - Cornering peaks are re-measured as above. Mean success time is reported with them.
 - Stop if T1 is under 89% at two validations in a row.
 - Whichever checkpoint is chosen is re-measured on scenes that played no part in choosing it, before any qualification attempt.
+
+## 2026-11-26 — rl10: first two validations; paused at 25.6M
+
+| Validation | T1 | Collision | Off-road | Stuck | T2 | T3 | Mean success time |
+|---|---|---|---|---|---|---|---|
+| rl9ft's best (20M) | 96.5% (193/200) | 2 | 3 | 2 | 88.0% | 58.0% | 33.7 s |
+| rl9ft, all six validations (18–27.5M) | 93.0–96.5% | 1–5 | 2–8 | 1–3 | 84.0–88.5% | 57.5–63.0% | 32.9–34.4 s |
+| rl10, 22M | 94.0% (188/200) | 4 | 8 | 0 | 87.0% | 58.5% | 33.4 s |
+| rl10, 24M | **97.5% (195/200)** | 1 | 2 | 2 | 90.0% | 54.5% | 33.9 s |
+
+- **24M is rl10's model_best,** the first validation of either run above 96.5% on T1.
+- **One validation is not "several",** the criterion set when rl10 started. 195 against 193 is inside rl9ft's own swing of ±3–4 scenes between validations, and per-scene outcomes are not logged.
+- **Training off-road per 1M-step chunk** was 1.10, 1.31, 1.44, 1.40 and 1.27%, against rl9ft's 1.23–2.15%: lower, but overlapping.
+- **The cornering cost has no visible time cost.** Mean success time is within rl9ft's range.
+- **Cornering peaks have not been re-measured yet.**
+
+**Paused:** at the author's request ("pause it for now, I'll continue it when I'm free"). The STOP file was created at 14:47:31, and the run saved at 25,618,800 steps at 14:47:35. The process exited by 14:47:49 and the STOP file was removed.
+
+**Resume:** the same command (`runs\driver\rl10_start.cmd`). Its next validation is at 26M.
