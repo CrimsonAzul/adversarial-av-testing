@@ -2662,3 +2662,19 @@ The author asked for it to be stopped ("also stop it"): STOP at 08:08 on 2026-11
 - Claude stopped it at 20:01 with the run's STOP file. It saved at 22,513,584 steps and exited, so no training was lost. The STOP file was removed afterwards, since the script doesn't clear it on start.
 - A one-time Windows scheduled task, "rl9ft midnight start", runs `runs\driver\rl9ft_start.cmd` at 00:00 on 2026-11-26 in the author's session, in its own window. It resumes from the 22.5M save.
 - Task settings: it may start and keep running on battery, has no time limit (the default is 72 hours, which would cut the run) and runs at normal priority (the default is below normal). It doesn't wake the laptop, and it doesn't start later if midnight is missed.
+
+## 2026-11-26 — rl9ft overnight: no gain past 96.5%
+
+The scheduled task started rl9ft at 00:00 as planned (task state: running), and it resumed from 22,513,584 steps. Validations since then:
+
+| Steps | Time | T1 | Collision | Off-road | Stuck | T2 | T3 |
+|---|---|---|---|---|---|---|---|
+| 23,515,056 | 01:03 | 93.5% (187) | 2 | 8 | 3 | 87.0% | 57.5% |
+| 25,518,000 | 04:15 | 93.0% (186) | 4 | 8 | 2 | 84.0% | 57.5% |
+| 27,520,944 | 06:21 | 96.5% (193) | 1 | 3 | 3 | 86.5% | 59.0% |
+
+- Across its six validations rl9ft scored 190, 193, 192, 187, 186 and 193 of 200: 95.1% overall (1,141/1,200, the same panel each time). It moves up and down by 3–4 scenes between nearby checkpoints, with no upward trend.
+- The drop in off-road at 20–22M (to 2–3) didn't hold: it was 8 at 23.5M and 25.5M.
+- model_best.zip is still the 20M checkpoint (193/200; sha256 bf32219…). The 27.5M checkpoint equals it but doesn't beat it.
+- The 23.5M→24.5M chunk ran at 162 steps/s, against 216–296 for the others.
+- By the criterion set yesterday evening (stop if T1 hasn't gone above 96.5% by morning, then trace the remaining failures), rl9ft has plateaued. It is still running; stopping it is the author's call.
