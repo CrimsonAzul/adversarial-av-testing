@@ -125,7 +125,8 @@ class TacticalController:
                  aeb_ttc: float | None = None, lc_guard_m: float | None = None, route_steer: bool = False,
                  steer_ref_kmh: float | None = None, yield_s: float | None = None, lat_cap_kmh: float | None = None,
                  yield_accel: bool = False, side_guard: bool = False, integral: bool = True,
-                 brake_hold: float | None = None, other_side: bool = False, commit_change: bool = False):
+                 brake_hold: float | None = None, other_side: bool = False, commit_change: bool = False,
+                 max_kmh: float | None = None):
         """``smooth``: throttle/brake becomes smooth * previous + (1 - smooth) * command. ``debounce``: a new lane
         direction (left/keep/right) applies only after it has been commanded for this many steps in a row.
         Both against d6's visible vibration (LOG.md, 2026-11-03); off by default.
@@ -198,6 +199,15 @@ class TacticalController:
         if the command returns to "keep"; commanding the opposite direction cancels it, and so does a lane-change
         guard refusing it. After a change ends either way, lane commands are ignored until the command has been
         "keep" for a step (re-arming), so a held command does not start the next change at once.
+
+        ``max_kmh``: a speed cap on the driver's throttle. The throttle may be at most (max_kmh - speed) /
+        CAP_BAND_KMH: full throttle up to CAP_BAND_KMH below the cap, none at it, and full braking CAP_BAND_KMH
+        above it. A brake the driver commands passes unchanged. The emergency brake, the predictive brake and the
+        escape apply after it, as without the cap. The controller's steering was tuned at 60 km/h and is scaled
+        down above steer_ref_kmh; rl9ft's three T1 off-road exits came after 67-80 km/h. Tried at 60 km/h on
+        rl9ft's best without retraining, it made no difference: 193/200 on the T1 validation panel with and
+        without it, with 3 scenes fixed and 3 new failures. All three off-road exits remained, every one below
+        60 km/h (LOG.md, 2026-11-26). Off by default.
         """
         self.threshold, self.commit, self.lat_cap, self.hold_lane = threshold, commit, lat_cap, hold_lane
         self.smooth, self.debounce, self.aeb_ttc, self.lc_guard_m = smooth, debounce, aeb_ttc, lc_guard_m
@@ -207,6 +217,7 @@ class TacticalController:
         self.brake_hold = brake_hold
         self.other_side = other_side
         self.commit_change = commit_change
+        self.max_kmh = max_kmh
         self.reset()
 
     def reset(self):
@@ -270,6 +281,7 @@ class TacticalController:
         return self.goal[1] if self.goal is not None else self.home
 
     AEB_HOLD_GAP_M = 1.5
+    CAP_BAND_KMH = 5.0         # max_kmh: the throttle allowed falls from full to full braking over twice this band
     HARD_BRAKE = -0.5          # brake_hold: a last applied throttle at or below this was hard braking
 
     @staticmethod
@@ -522,6 +534,8 @@ class TacticalController:
             action[0] = float(self.effective)
         if self.smooth is not None:
             self.throttle = action[1] = self.smooth * self.throttle + (1 - self.smooth) * action[1]
+        if self.max_kmh is not None:
+            action[1] = min(action[1], float(np.clip((self.max_kmh - vehicle.speed_km_h) / self.CAP_BAND_KMH, -1, 1)))
         emergency = False
         held = self.brake_hold is not None and float(vehicle.last_current_action[-1][1]) <= self.HARD_BRAKE
         extra = self.brake_hold if held else 0.0

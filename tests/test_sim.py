@@ -406,6 +406,23 @@ def test_controller_smoothing_and_debounce():
     assert seen == [0, 0, 0, 0, 0, 1, 1]                       # a flicker is ignored; 3 steps in a row apply
 
 
+def test_speed_cap_limits_the_drivers_throttle():
+    """max_kmh: full throttle up to CAP_BAND_KMH below the cap, none at it, full braking CAP_BAND_KMH above; a brake
+    the driver commands passes unchanged; off by default (LOG.md, 2026-11-26)."""
+    from types import SimpleNamespace
+    from avtest.tactical import TacticalController
+    lanes = SimpleNamespace(heading_theta_at=lambda s: 0.0, local_coordinates=lambda p: (0.0, 0.0))
+    nav = SimpleNamespace(current_lane=lanes, current_ref_lanes=[lanes])
+    car = lambda kmh: SimpleNamespace(navigation=nav, position=(0, 0), heading_theta=0.0, speed_km_h=kmh)
+    capped = TacticalController(max_kmh=60.0)
+    throttle = lambda kmh, command: capped.low_level(car(kmh), [0.0, command])[1]
+    assert throttle(50, 1.0) == 1.0 and throttle(55, 1.0) == 1.0
+    assert throttle(57.5, 1.0) == 0.5 and throttle(60, 1.0) == 0.0
+    assert throttle(62.5, 0.3) == -0.5 and throttle(65, 1.0) == -1.0 and throttle(80, 1.0) == -1.0
+    assert throttle(50, -0.7) == -0.7 and throttle(57.5, 0.2) == 0.2
+    assert TacticalController().low_level(car(80), [0.0, 1.0])[1] == 1.0
+
+
 
 def test_emergency_braking_stops_short_of_the_triangle(env):
     """aeb_ttc: lane kept at full throttle straight at a warning triangle; without the layer the car hits it,

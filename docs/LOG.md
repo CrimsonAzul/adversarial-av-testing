@@ -2701,3 +2701,16 @@ The scheduled task started rl9ft at 00:00 as planned (task state: running), and 
    - **#163:** the side guard released a change to the right while a car was alongside (1 m ahead, 12 km/h slower). The guard's prediction lets the car's offset close over 3 s, but the car actually moved 1.5 m sideways in 0.9 s. It hit the other car's front.
 
 **Next single change (proposed): a 60 km/h speed cap.** Off-road is the largest group. Test the cap as a controller option, off by default, on rl9ft's best on the same 200 scenes before any retraining. It should remove the off-road exits without new failures elsewhere.
+
+**2026-11-26, a 60 km/h speed cap, tried on rl9ft's best without retraining: no gain.** At the author's request ("Yes, test the cap"):
+- **Change:** `TacticalController(max_kmh=…)`, off by default. The driver's throttle may be at most (cap − speed) / 5 km/h: full throttle up to 5 km/h below the cap, none at it, full braking 5 km/h above it. Braking the driver commands passes unchanged, and the emergency brake, predictive brake and escape still apply after it. Test: `test_speed_cap_limits_the_drivers_throttle`.
+- **The capped copy:** `runs/diagnose/rl9ft20M_cap60.zip` (sha256 fdbbede…) records rl9ft's controller settings plus `max_kmh: 60`. The model itself is unchanged. d17's recorded settings have no cap, so it drives exactly as before.
+- **Result on the 200 T1 validation scenes:** 193/200 (collision 2, off-road 3, stuck 2), the same as without the cap.
+  - Fixed: #0 (collision), #17 and #111 (off-road). New failures: #81 and #139 (collisions), #82 (off-road; rl9 fails this one too).
+  - #9 is still off-road, and #163 changed from a collision to off-road.
+  - On the 190 scenes both versions complete, the cap adds 0.3 s on average.
+- **Off-road is not a speed-above-60 problem.** With the cap, all three exits (#9, #82, #163) came at 43–55 km/h, and no failing run went above 60.
+  - What the six off-road exits traced so far (3 uncapped, 3 capped) have in common: each braked in its last 3 s while entering a curve (3–12 of 30 steps), and steering never went past 0.72 while the car drifted to the outside edge.
+  - In 4 of the 6 the car was already holding 0.1 m right of the lane centre beforehand.
+  - The next thing to check is whether the controller can hold a curve while braking at 45–60 km/h; it was tuned and scaled for steady speed. This is a hypothesis, not a finding.
+- **Decision:** the cap stays in the code as a negative result, off by default. It is not a reason to retrain.
