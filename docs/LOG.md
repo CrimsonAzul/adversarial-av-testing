@@ -1949,7 +1949,7 @@ Changed:
 
 ## 2026-11-11 — pure-RL pipeline built; run rl1 started
 
-**Pipeline** (commit 54a6a4f; 84 tests pass):
+**Pipeline** (commit 30fdd36; 84 tests pass):
 - `avtest/pure_rl.py`: `PureRLEnv`.
   - Inputs: the 813 values d17 sees, plus their change over 0.2 s (1,626).
   - Actions: steering and throttle/brake go straight to the car, clipped to [-1, 1], with no controller in between.
@@ -1964,7 +1964,7 @@ Changed:
 
 **rl1:**
 - **First session:** started 21:44. It ran alongside a pipeline check while the author's game used 3.8 GB, leaving 0.5 GB of RAM free. Stopped with STOP at 21:58, saved at 25,200 steps.
-- **Fix** (commit 66f50fe): the training simulators (about 400 MB each) are closed while validation runs its own, then recreated. The resume step count is read from the saved model, because a STOP within a chunk is not in the log.
+- **Fix** (commit 982e5cb): the training simulators (about 400 MB each) are closed while validation runs its own, then recreated. The resume step count is read from the saved model, because a STOP within a chunk is not in the log.
 - **Check of the fix:** 23:10–23:15. It trained, validated, closed and recreated the simulators, then resumed, through 1,536 steps with no error. All training episodes ended "stuck" at a return of about −30, as expected from random weights. An earlier attempt of the check had been cut off by its own 15-minute time limit, not by an error.
 - **Second session:** started 23:16 from 25,200 steps (`--hours 200`). No results yet. The first progress line comes at about 1M steps.
 
@@ -2005,7 +2005,7 @@ Changed:
 - All 11 validations (2M … 22M steps) were 0% on T1, T2 and T3. The training return stayed at −29.2 to −29.4 throughout, with difficulty reaching 1.0 at 20M.
 - Files kept in `runs/driver/rl1`; `--reward rl1` reproduces it.
 
-**New reward `progress`** (`avtest/pure_rl.py`, commit f1e1013):
+**New reward `progress`** (`avtest/pure_rl.py`, commit 7696fc6):
 
 | Component | Value |
 |---|---|
@@ -2827,3 +2827,11 @@ At the author's request ("yes": build the cornering reward and start rl10, stopp
 **Paused:** at the author's request ("pause it for now, I'll continue it when I'm free"). The STOP file was created at 14:47:31, and the run saved at 25,618,800 steps at 14:47:35. The process exited by 14:47:49 and the STOP file was removed.
 
 **Resume:** the same command (`runs\driver\rl10_start.cmd`). Its next validation is at 26M.
+
+## 2026-11-26 — commit author name unified; every commit hash changed
+
+At the author's request ("rename all the commits to el mehdi el azzouzi and never mehdiflash"), every commit's author and committer name was rewritten to El Mehdi El Azzouzi. That covers 124 commits, 123 of which were "mehdi flash"; it was done with `git filter-branch --env-filter` and force-pushed to GitHub at about 19:40.
+
+**What stayed the same:** each commit's files, dates, message and email. This was checked commit by commit against a backup (`refs/backup/before-rename`, local only).
+
+**What changed:** every hash. The three hashes quoted above now point to the new commits: 54a6a4f → 30fdd36, 66f50fe → 982e5cb, f1e1013 → 7696fc6. The last commit before the rename, c40cbd0, is now 9e02a42.
