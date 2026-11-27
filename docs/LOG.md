@@ -2941,3 +2941,25 @@ At the author's request ("Fix the side guard").
 **Proposed value:** 1.5 s. It is faster than about 95% of the measured changes and close to #137's 1.4 s. 2.0 s gave the same outcomes, with fewer scenes timed differently (27 against 39 of 194).
 
 **Next (proposed):** fine-tune with the corrected guard in the training loop. The network has learned with a guard that let these changes through, and a layer added only at test time can swap failures (the 60 km/h cap, 2026-11-26).
+
+## 2026-11-27 — rl11 set up: rl10's best fine-tuned with the fixed side guard in the loop (not started)
+
+At the author's request ("Yes, set up rl11").
+
+**Change:**
+- Controller preset `tactical.GUARD_TIME_CONTROLLER`: `OTHER_SIDE_CONTROLLER` plus `guard_change_s: 1.5`.
+- `--controller yield_other_guard` in `scripts/train_rl.py`.
+- Test `test_rl11s_controller_is_rl10s_with_only_the_side_guards_lane_change_time_changed`. The pure-RL tests pass (14).
+
+**Check:** `--check` started from rl10's best at 24,035,328 steps (its 24M checkpoint, 97.5% on T1). It trained 1,024 steps, validated and saved. The driver file records `guard_change_s: 1.5`, and config.json records controller yield_other_guard, init rl10 best, reward progress_corner and learning rate 3e-5. (`runs/driver/rl11_check` is the check's folder.)
+
+**Run** (`runs\driver\rl11_start.cmd`; not started):
+
+    .venv\Scripts\python.exe -m scripts.train_rl --name rl11 --tiers T1 --actions discrete --controller yield_other_guard --init rl10 --init-model best --lr 3e-5 --reward progress_corner --hours 200 --no-stop
+
+The controller is the only change from rl10: same reward, fixed learning rate and actions.
+
+**Judged** against rl10's 24M checkpoint driven with the same guard without retraining: 196/200 on T1 (stuck 2, off-road 1, collision 1).
+- **Better only if** T1 stays at or above 196/200 over several validations, with no lane-change collisions coming back.
+- **Stop** if T1 is under 89% at two validations in a row.
+- **Before any qualification attempt,** whichever checkpoint is chosen is re-measured on scenes that played no part in choosing it.

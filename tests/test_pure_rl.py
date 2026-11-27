@@ -307,3 +307,15 @@ def test_init_needs_a_run_with_the_same_kind_of_actions(tmp_path):
     for source, actions in ((discrete, "continuous"), (legacy, "discrete"), (empty, "discrete")):
         with pytest.raises(SystemExit):
             init_actions(source, actions)
+
+
+def test_rl11s_controller_is_rl10s_with_only_the_side_guards_lane_change_time_changed():
+    """--controller yield_other_guard (rl11): rl10's controller (yield_other) whose side guard expects a lane change to
+    take 1.5 s; nothing else differs, so a fine-tune from rl10 changes only that (LOG.md, 2026-11-27)."""
+    from scripts.train_rl import CONTROLLERS, controller_settings
+    from avtest.tactical import TacticalController
+    assert "yield_other_guard" in CONTROLLERS
+    rl10, rl11 = controller_settings("yield_other"), controller_settings("yield_other_guard")
+    assert {k: v for k, v in rl11.items() if rl10.get(k) != v} == {"guard_change_s": 1.5}
+    assert set(rl10) <= set(rl11)
+    assert TacticalController(**rl11).guard_change_s == 1.5 and TacticalController(**rl10).guard_change_s is None

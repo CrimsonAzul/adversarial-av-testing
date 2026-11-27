@@ -66,6 +66,11 @@ OTHER_SIDE_CONTROLLER = {**YIELD_CONTROLLER, "other_side": True}
 # changes started, cancelled and reversed within seconds: all 22 of its T1 validation off-road exits (LOG.md,
 # 2026-11-23).
 COMMIT_CONTROLLER = {**OTHER_SIDE_CONTROLLER, "commit_change": True}
+# rl11 on (pure RL): OTHER_SIDE_CONTROLLER whose side guard expects a lane change to take 1.5 s instead of 3 s
+# (guard_change_s). With 3 s it let rl10 change lanes into a car it was passing (#137, #147). Applied to rl10's
+# checkpoints without retraining, it took both from 194-195 to 196 of 200 on the T1 validation panel, with no new
+# failures (LOG.md, 2026-11-27).
+GUARD_TIME_CONTROLLER = {**OTHER_SIDE_CONTROLLER, "guard_change_s": 1.5}
 # From d14 (author's decision, LOG.md 2026-11-05): an end-to-end network (avtest.policy.EndToEndModel) whose steering
 # and throttle go to the simulator unchanged. Recorded in its model file in place of a controller.
 END_TO_END = {"end_to_end": True}
