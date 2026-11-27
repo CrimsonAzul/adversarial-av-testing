@@ -2835,3 +2835,25 @@ At the author's request ("rename all the commits to el mehdi el azzouzi and neve
 **What stayed the same:** each commit's files, dates, message and email. This was checked commit by commit against a backup (`refs/backup/before-rename`, local only).
 
 **What changed:** every hash. The three hashes quoted above now point to the new commits: 54a6a4f → 30fdd36, 66f50fe → 982e5cb, f1e1013 → 7696fc6. The last commit before the rename, c40cbd0, is now 9e02a42.
+
+## 2026-11-27 — rl10 to 32.8M: no new best after 24M; T1 about 97%, off-road down
+
+The session after the 25.6M pause ran at 157–167 steps/s, against 217–273 steps/s on this PC before the pause. It ended with a STOP save at 32,777,904 steps (07:52 on 2026-11-27). Its folder was back in `runs/driver/rl10` by 07:56: the new 27.6M, 29.6M and 31.6M checkpoints and recordings were merged with the 22M and 24M ones. The STOP file was then removed.
+
+| T1 validation (200 scenes) | Success | Collision | Off-road | Stuck | T2 | T3 |
+|---|---|---|---|---|---|---|
+| rl10 22.0M | 94.0% (188) | 4 | 8 | 0 | 87.0% | 58.5% |
+| rl10 24.0M (model_best) | **97.5% (195)** | 1 | 2 | 2 | 90.0% | 54.5% |
+| rl10 27.6M | 95.0% (190) | 4 | 4 | 2 | 90.0% | 58.0% |
+| rl10 29.6M | 97.0% (194) | 3 | 1 | 2 | 87.0% | 58.0% |
+| rl10 31.6M | 97.0% (194) | 3 | 1 | 2 | 86.0% | 58.0% |
+| **rl10, all five** | 96.1% (961/1000) | 3.0 per validation | 3.2 | 1.6 | | |
+| rl9ft, all six (18–27.5M) | 95.1% (1141/1200) | 2.7 | 5.0 | 2.2 | | |
+
+**Judged** against the criteria set when rl10 started:
+- **Not "above 96.5% over several validations":** three of five validations were above it, but 27.6M was 95.0%. No validation in the 8.7M steps after 24M beat its 97.5%.
+- **Fewer off-road exits: yes.** 3.2 per validation against rl9ft's 5.0. The last two validations had 1 each, the fewest of any validation of either run. Collisions are now the largest failure class.
+- **Overall:** rl10 is modestly better than rl9ft, mainly through off-road, and it has levelled off at about 97% on T1.
+- **Caveats:** these are repeated checkpoints on the same 200 scenes, so they are not independent samples. Per-scene outcomes are not logged. Cornering peaks were not re-measured.
+
+**Against the gate** (≥ 98% on 500 scenes, Wilson lower bound ≥ 0.96): a driver whose true rate is 97.0% passes with probability 11.5%; at 97.5% the probability is 29.4%; at 99.0% it is 98.7%. 194/200 has a Wilson interval of [0.936, 0.986], and 195/200 has [0.943, 0.989].
