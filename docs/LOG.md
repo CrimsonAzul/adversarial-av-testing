@@ -2910,3 +2910,34 @@ rl10 completes all four of rl9ft's other failures (#0, #9, #17, #163).
 - **B. A stronger cornering cost (reward, pure RL).** For example, c = 0.2 instead of 0.1, or a0 = 4 m/s² instead of 5. It targets #82, #111 and the curve-speed part of #137 and #179.
   - Off-road fell from 5.0 to 3.2 per validation with the current cost, but #179 still took a 50 m curve at 7.7 m/s².
 - **Not addressed by either: the two stuck scenes,** 1% of the panel, failed by every driver since rl9. Once the car is held behind the triangle no command frees it, so the network would have to learn to commit to the change earlier.
+
+## 2026-11-27 — side guard with the real lane-change time (`guard_change_s`): 194 → 196 without retraining
+
+At the author's request ("Fix the side guard").
+
+**Measured first:** how fast the controller's lane changes close the ego's offset from the target lane (rl10 31.6M, 80 completed T1 validation scenes). The side guard's model is a straight-line closing over `YIELD_LANE_CHANGE_S` = 3 s.
+- 283 changes started, but only 48 arrived; the other 235 ended when the network's command changed back. Of the 48, most started at 20–51 km/h.
+- Time to close 40% of the offset: median 1.1 s (10th–90th percentile 0.7–1.5 s).
+- The straight-line time that would match: median 2.75 s; 1.75 s at the 5th and 10th percentiles; 58% of changes are faster than the 3 s model. Matching at 50% of the offset gives 1.67 s at the 5th percentile and 1.8 s at the 10th.
+- The two failures were faster still: #137 about 1.4 s, #147 about 1.8 s.
+
+**Change:** `TacticalController(guard_change_s=…)`, off by default.
+- The side guard's `change_conflict` uses it instead of `YIELD_LANE_CHANGE_S`. The predictive brake (`yield_s`) is unchanged.
+- Test: `test_side_guard_with_the_real_lane_change_time_refuses_a_change_into_a_car_being_passed`. Straight lanes; the ego at 70 km/h changes towards a 41 km/h car 2 m ahead. It goes through with the 3 s model and is refused with 1 s. With the option not applied, the 1 s case goes through, so the test catches it.
+- The simulator and pure-RL tests pass (55).
+
+**Tried on rl10 without retraining:** copies of both checkpoints whose recorded controller differs only in `guard_change_s` (`runs/diagnose/rl10_{24M,31M}_guard{1.5,2.0}.zip`), on the 200 T1 validation scenes:
+
+| | No option | 1.5 s | 2.0 s |
+|---|---|---|---|
+| rl10 24M | 195 (stuck 2, off-road 2, collision 1) | **196** (stuck 2, off-road 1, collision 1) | 196 |
+| rl10 31.6M | 194 (stuck 2, off-road 1, collision 3) | **196** (stuck 2, off-road 1, collision 1) | 196 |
+
+- **31.6M:** fixes #137 and #147, the two guard-passed lane changes. **24M:** fixes #111; a refused change put it on a different line into the curve.
+- **No new failures.** On the scenes both versions complete, the mean time changes by +0.00 s (24M) and +0.05 s (31.6M). The largest single change is +9.7 s, on one 31.6M scene.
+- **What remains in all four:** #6 and #168 (stuck behind a triangle), #82 (tight-curve off-road) and #179 (slow traffic cutting in).
+- **Caveat:** 196/200 is on the development panel, which was used to find these failures. It is not a qualification estimate.
+
+**Proposed value:** 1.5 s. It is faster than about 95% of the measured changes and close to #137's 1.4 s. 2.0 s gave the same outcomes, with fewer scenes timed differently (27 against 39 of 194).
+
+**Next (proposed):** fine-tune with the corrected guard in the training loop. The network has learned with a guard that let these changes through, and a layer added only at test time can swap failures (the 60 km/h cap, 2026-11-26).

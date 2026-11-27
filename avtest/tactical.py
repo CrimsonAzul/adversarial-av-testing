@@ -126,7 +126,7 @@ class TacticalController:
                  steer_ref_kmh: float | None = None, yield_s: float | None = None, lat_cap_kmh: float | None = None,
                  yield_accel: bool = False, side_guard: bool = False, integral: bool = True,
                  brake_hold: float | None = None, other_side: bool = False, commit_change: bool = False,
-                 max_kmh: float | None = None):
+                 max_kmh: float | None = None, guard_change_s: float | None = None):
         """``smooth``: throttle/brake becomes smooth * previous + (1 - smooth) * command. ``debounce``: a new lane
         direction (left/keep/right) applies only after it has been commanded for this many steps in a row.
         Both against d6's visible vibration (LOG.md, 2026-11-03); off by default.
@@ -208,6 +208,16 @@ class TacticalController:
         rl9ft's best without retraining, it made no difference: 193/200 on the T1 validation panel with and
         without it, with 3 scenes fixed and 3 new failures. All three off-road exits remained, every one below
         60 km/h (LOG.md, 2026-11-26). Off by default.
+
+        ``guard_change_s`` (with side_guard): the time over which the side guard expects the ego's offset from the
+        target lane to close, instead of YIELD_LANE_CHANGE_S (3 s). The controller's real changes are faster.
+        - **Measured:** rl10's 31.6M checkpoint, 48 completed changes in 80 T1 validation scenes, mostly at 20-51 km/h. A
+          straight-line closing matching the same progress at 40-50 % of the offset takes a median 2.7 s, and only
+          1.75-1.8 s for the fastest tenth.
+        - **Failures:** two of that checkpoint's T1 failures (#137, #147) were changes into a car the ego was passing,
+          let through because the 3 s model had it past the car before it was across. With 1.5 s the guard refuses
+          both (LOG.md, 2026-11-27).
+        - **Scope:** the predictive brake (yield_s) still uses YIELD_LANE_CHANGE_S. Off by default.
         """
         self.threshold, self.commit, self.lat_cap, self.hold_lane = threshold, commit, lat_cap, hold_lane
         self.smooth, self.debounce, self.aeb_ttc, self.lc_guard_m = smooth, debounce, aeb_ttc, lc_guard_m
@@ -218,6 +228,7 @@ class TacticalController:
         self.other_side = other_side
         self.commit_change = commit_change
         self.max_kmh = max_kmh
+        self.guard_change_s = guard_change_s
         self.reset()
 
     def reset(self):
@@ -371,17 +382,17 @@ class TacticalController:
     def change_conflict(self, vehicle, goal, current, horizon_s: float) -> bool:
         """side_guard: would moving into lane ``goal`` overlap a detected vehicle within horizon_s that staying in
         ``current`` would not? The ego keeps its speed along its route, its offset from the lane closing over
-        YIELD_LANE_CHANGE_S; other vehicles as in predicted_conflict."""
+        guard_change_s (YIELD_LANE_CHANGE_S if not set); other vehicles as in predicted_conflict."""
         speed = vehicle.speed_km_h / 3.6
         times = np.arange(1, int(round(horizon_s / self.YIELD_STEP_S)) + 1) * self.YIELD_STEP_S
+        change_s = self.guard_change_s or self.YIELD_LANE_CHANGE_S
         poses = []
         for lane in (goal, current):
             path = self.route(vehicle, lane.index[-1])
             s0, lat0 = path.local(vehicle.position)
             if not np.isfinite(lat0):
                 return False
-            poses.append(path_poses(path, s0 + speed * times,
-                                    lat0 * np.clip(1.0 - times / self.YIELD_LANE_CHANGE_S, 0.0, 1.0)))
+            poses.append(path_poses(path, s0 + speed * times, lat0 * np.clip(1.0 - times / change_s, 0.0, 1.0)))
         size = (vehicle.LENGTH, vehicle.WIDTH)
         for obj in vehicle.lidar.get_surrounding_objects(vehicle):
             lane = getattr(obj, "lane", None)

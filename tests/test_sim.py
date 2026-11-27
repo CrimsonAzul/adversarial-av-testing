@@ -423,6 +423,48 @@ def test_speed_cap_limits_the_drivers_throttle():
     assert TacticalController().low_level(car(80), [0.0, 1.0])[1] == 1.0
 
 
+def test_side_guard_with_the_real_lane_change_time_refuses_a_change_into_a_car_being_passed():
+    """guard_change_s: at 70 km/h, a change towards the next lane with a 41 km/h car 2 m ahead in it. The side
+    guard's default assumption (the offset closes over YIELD_LANE_CHANGE_S = 3 s) has the ego past the car before it
+    is across, so the change goes through; with the offset closing over 1 s (the controller's changes take about
+    that long) the bodies overlap and the guard keeps the lane (rl10's #137 and #147, LOG.md 2026-11-27). Straight
+    lanes 3.5 m apart, no simulator."""
+    from types import SimpleNamespace
+    from metadrive.component.lane.straight_lane import StraightLane
+    from avtest.tactical import KEEP, YIELD_CONTROLLER, TacticalController
+
+    class Path:                                       # a straight route path along x, centred at y = centre
+        def __init__(self, centre):
+            self.centre = centre
+
+        def position(self, s, lat=0.0):
+            return np.array([s, self.centre + lat])
+
+        def heading(self, s):
+            return 0.0
+
+        def local(self, position):
+            return float(position[0]), float(position[1]) - self.centre
+
+    paths = {0: Path(3.5), 1: Path(0.0)}             # lane index 0 is the goal (left), 1 the ego's own
+    refs = [SimpleNamespace(index=("a", "b", 0)), SimpleNamespace(index=("a", "b", 1))]
+    other = SimpleNamespace(id="other", position=(2.0, 3.5), velocity=(41 / 3.6, 0.0), speed_km_h=41.0,
+                            LENGTH=4.5, WIDTH=1.85, lane=StraightLane((-100.0, 3.5), (400.0, 3.5), width=3.5))
+    ego = SimpleNamespace(position=(0.0, 0.0), heading_theta=0.0, speed_km_h=70.0, LENGTH=4.5, WIDTH=1.85,
+                          navigation=SimpleNamespace(current_lane=refs[1], current_ref_lanes=refs),
+                          lidar=SimpleNamespace(get_surrounding_objects=lambda vehicle, radius=None: [other]),
+                          engine=SimpleNamespace(episode_step=0))
+    decisions = {}
+    for name, extra in (("default", {}), ("1 s", {"guard_change_s": 1.0})):
+        guard = TacticalController(**{**YIELD_CONTROLLER, **extra})
+        guard.route = lambda vehicle, index: paths[index]
+        guard.stopped_object_ahead = lambda vehicle, lane, max_m: float("inf")
+        decisions[name] = (guard.guard(ego, 1.0), guard.guarding)
+    assert decisions["default"] == (1.0, False)                  # 3 s: the change goes through
+    assert decisions["1 s"] == (KEEP, True)                      # 1 s: refused
+    assert TacticalController().guard_change_s is None           # off by default
+
+
 
 def test_emergency_braking_stops_short_of_the_triangle(env):
     """aeb_ttc: lane kept at full throttle straight at a warning triangle; without the layer the car hits it,
