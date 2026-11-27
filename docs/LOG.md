@@ -2857,3 +2857,56 @@ The session after the 25.6M pause ran at 157–167 steps/s, against 217–273 st
 - **Caveats:** these are repeated checkpoints on the same 200 scenes, so they are not independent samples. Per-scene outcomes are not logged. Cornering peaks were not re-measured.
 
 **Against the gate** (≥ 98% on 500 scenes, Wilson lower bound ≥ 0.96): a driver whose true rate is 97.0% passes with probability 11.5%; at 97.5% the probability is 29.4%; at 99.0% it is 98.7%. 194/200 has a Wilson interval of [0.936, 0.986], and 195/200 has [0.943, 0.989].
+
+## 2026-11-27 — rl10's remaining T1 failures traced
+
+At the author's request ("Yes, trace them"). rl10's 24M checkpoint (model_best) and its 31.6M checkpoint were each run on the 200 T1 validation scenes, with every failure replayed and tried with the reference driver.
+- **Results match the training validation exactly:** 24M 195/200 (collision 1, off-road 2, stuck 2), 31.6M 194/200 (collision 3, off-road 1, stuck 2).
+- **All failures are valid:** every one reproduced, and idm60 completes every failed scene.
+- **Files:** per-scene results in `runs/diagnose/rl10_24M_t1_val.json` and `rl10_31M_t1_val.json`; traces in `runs/diagnose/traces/rl10_*`.
+
+**Failed scenes, compared with the earlier drivers:**
+
+| Scene | rl9 16M | rl9ft 20M | rl10 24M | rl10 31.6M |
+|---|---|---|---|---|
+| #6 obstacle | stuck | stuck | stuck | stuck |
+| #168 obstacle | stuck | stuck | stuck | stuck |
+| #82 obstacle | off-road | – | off-road | off-road |
+| #111 lead_brake | off-road | off-road | off-road | – |
+| #179 lead_brake | collision | – | collision | collision |
+| #137 obstacle | – | – | – | collision |
+| #147 lead_brake | – | – | – | collision |
+
+rl10 completes all four of rl9ft's other failures (#0, #9, #17, #163).
+
+**The seven scenes, by cause:**
+
+1. **Stuck behind a warning triangle, 2 (#6, #168).** Every driver since rl9 fails these.
+   - **Approach:** the network keeps "keep lane", mostly at full throttle, from 55 m out. It commands "right" now and then (#6: steps 48, 72–76, 104), but never for more than a few steps, so no lane change completes. The right lane is free.
+   - **The hold:** the emergency brake slows the car, and it creeps to the 1.5 m hold gap behind the triangle.
+   - **Intervention:** from the held state, the network's lane command was replaced by "right" for the rest of the episode. The target lane switched, but the car stayed at 0.3–0.9 km/h in its lane and still ended stuck in both scenes. At 1.5 m the triangle stays in its path, so the hold never releases, and no lane command can get the car out. The change has to start before the car stops.
+2. **Off-road on the outside of a tight left curve, 2 (#82 at both checkpoints, #111 at 24M only).**
+   - **#82:** a 25 m curve in a 3.07 m lane (0.61 m of margin each side). It braked from 61 to 45 km/h before the curve, entered it at 6.2 m/s², and left the road within 3 steps.
+   - **#111:** a 24 m curve entered at 70 km/h (16.2 m/s²), braking only once in it. It crossed a lane and left the road. 31.6M completes this scene.
+   - The cornering cost lowered these exits but did not remove them.
+3. **Lane change into a vehicle alongside, 2 (#137, #147, both at 31.6M).** The network commanded a change towards an occupied lane, and the side guard let it through.
+   - **#137:** "left" for two steps at 57 km/h, with a truck in that lane 2–3 m ahead going 46 km/h. Back on "keep", the car kept drifting left on the 53 m right curve that followed, into the truck.
+   - **#147:** "right" at 70 km/h, with a car in that lane 3.7 m ahead going 47 km/h.
+   - **Cause:** `change_conflict` assumes the ego's offset from the target lane closes over `YIELD_LANE_CHANGE_S` = 3 s. The controller's real changes are about twice as fast: #137's earlier change moved 2.9 m in 1.3 s, and #147's moved 2.0 m in 0.9 s before the impact. Replayed at those steps, the guard predicts no conflict with 3 s, but with 1.5 s, 1.0 s or 0.8 s it predicts a conflict in both scenes. The route paths were defined there, so this is not a road-segment boundary problem.
+   - rl9ft's #163 collision had the same cause (LOG 2026-11-26).
+4. **Slow traffic moving into the ego's lane, 1 (#179, both checkpoints; rl9 fails it too).**
+   - The ego drove a 50 m right curve at 62–71 km/h (6–7.7 m/s²). A car at 20–30 km/h in the next lane moved into its lane ahead: an MVehicle at 31.6M, an LVehicle at 24M.
+   - **The predictive brake:** while that car was still in the next lane, it predicted no overlap if the ego kept its speed, but an overlap if it braked, so it did not brake (31.6M step 94, 24M step 109). About 0.3 s later, braking could no longer avoid the overlap, and in that case the layer does nothing.
+   - **The emergency brake:** it ignores a car that is not yet in the ego's lane, and then one that overlaps it lengthwise.
+   - **The network:** it kept its throttle up.
+
+**Per checkpoint:**
+- **31.6M:** guard-passed lane changes 2, stuck 2, off-road 1, cut-in 1.
+- **24M:** stuck 2, off-road 2, cut-in 1.
+
+**Candidate next single changes** (the author decides which; none is built):
+- **A. The side guard's lane-change time (controller fix).** Measure how long the controller's lane changes actually take in completed scenes, and use that in the side guard instead of 3 s. Add it as an option, off by default, and test it on both checkpoints without retraining. If it removes #137 and #147 without new failures, fine-tune with it in the loop.
+  - This corrects a safety layer that is already in the training loop, using the controller's own behaviour. It is not a teacher rule, and the network still makes every decision.
+- **B. A stronger cornering cost (reward, pure RL).** For example, c = 0.2 instead of 0.1, or a0 = 4 m/s² instead of 5. It targets #82, #111 and the curve-speed part of #137 and #179.
+  - Off-road fell from 5.0 to 3.2 per validation with the current cost, but #179 still took a 50 m curve at 7.7 m/s².
+- **Not addressed by either: the two stuck scenes,** 1% of the panel, failed by every driver since rl9. Once the car is held behind the triangle no command frees it, so the network would have to learn to commit to the change earlier.
