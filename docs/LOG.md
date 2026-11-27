@@ -2963,3 +2963,21 @@ The controller is the only change from rl10: same reward, fixed learning rate an
 - **Better only if** T1 stays at or above 196/200 over several validations, with no lane-change collisions coming back.
 - **Stop** if T1 is under 89% at two validations in a row.
 - **Before any qualification attempt,** whichever checkpoint is chosen is re-measured on scenes that played no part in choosing it.
+
+**2026-11-27, rl11 prepared for the laptop.** At the author's request ("Prepare it for the laptop"):
+- **Pushed:** a55fb10..272cb58 to GitHub (the rl10 results and failure tracing, `guard_change_s`, the rl11 preset).
+- **Pack** in `C:\Users\extro\Documents\rl11_move`: `avtest_rl11_pack.zip` (30.2 MB), also as six parts of up to 5.2 MB with `JOIN.cmd`, which checks SHA-256. It unzips onto the laptop's `C:\avtest` and holds:
+  - rl10's `model_best.zip` (the 24M checkpoint, byte-identical). The laptop's rl10 folder has none, because rl10 found no better model there.
+  - `2_START_rl11.cmd` and `3_STOP_rl11.cmd`, the same command as `runs\driver\rl11_start.cmd`, through the stay-awake launcher.
+  - A new `4_UPDATE_CODE.cmd`, `setup\commit.txt` (9e02a42) and `setup\run_awake.py`.
+- **The code** comes from GitHub through `4_UPDATE_CODE.cmd`, which now handles three cases:
+  - an unlinked folder links to GitHub's main;
+  - a linked folder pulls fast-forward;
+  - a folder linked to the pre-rename history moves to GitHub's main, but only if no tracked file was edited and GitHub's history holds a commit with the same tree.
+  - It refuses while rl10 or rl11 trains.
+- **Tested on mock-ups of the laptop folder** (the rl10 zip with the pre-rename commit.txt, borrowing this PC's venv):
+  - The unlinked folder went to 272cb58, and a second run pulled.
+  - The pre-rename checkout was refused while README.md was edited, and moved to 272cb58 without the edit, keeping the pack's files.
+  - rl11's first start began from 24,035,328 steps with 6 simulators. An update during training was refused. STOP saved at 24,040,128 steps, and the driver file records `guard_change_s: 1.5`.
+  - The join was tested.
+- **Bug found by that test:** `findstr /x` never matched git's LF-terminated lines, so the pre-rename case was refused. It now uses `findstr /b` on the 40-character hash.
