@@ -3005,3 +3005,36 @@ rl11 trained on the friend's laptop from 24.04M (rl10's best) to 34.0M steps, at
 **Best candidate so far:** rl10's 24M or 31.6M checkpoint with `guard_change_s` 1.5 at test time, 196/200 on the 200-scene validation panel. That panel was used to find the failures and choose the fix, so the figure is optimistic.
 
 **Next (proposed):** an independent estimate, before any qualification attempt or further training. The 500-scene T1 panel of the failed attempt 1 is development data, and no pure-RL choice was made on it.
+
+## 2026-11-28 — rl10 on the 500-scene T1 development panel (failed attempt 1): 31.6M with the fixed guard 493/498
+
+At the author's request ("Yes, measure it"). `scripts.evaluate_controller --attempt 1 --tier T1 --settings 0.3:off`: each model drives with its own recorded controller, and success is counted over the 498 scenes a reference driver completed in attempt 1. No pure-RL choice was made on this panel before. Environment tag traffic50-60-v3.
+
+| rl10 checkpoint | Success | Wilson low | Collision + off-road | Outcomes | The gate's own code |
+|---|---|---|---|---|---|
+| 24M | 488/498 (97.99%) | 0.963 | 1.8% | off-road 3, collision 6, stuck 1 | FAIL (under 98%) |
+| 24M + `guard_change_s` 1.5 | 487/498 (97.79%) | 0.961 | 2.0% | off-road 3, collision 7, stuck 1 | FAIL |
+| 31.6M | 490/498 (98.39%) | 0.969 | 1.6% | off-road 4, collision 4 | PASS |
+| **31.6M + `guard_change_s` 1.5** | **493/498 (99.00%)** | **0.977** | **1.0%** | off-road 2, collision 3 | **PASS** |
+
+**What the guard fix changes on scenes it was not chosen on:**
+- 31.6M: it fixes rows 138, 296 and 475, with no new failures.
+- 24M: it fixes nothing, and row 429 becomes a collision.
+- On the 200-scene validation panel both checkpoints reached 196. On independent scenes the two differ: 31.6M is clearly the better base.
+
+**31.6M + guard's five failures:**
+- row 13, off-road, obstacle, CCC;
+- row 36, collision, obstacle, CSC;
+- row 111, collision, obstacle, SCC;
+- row 155, collision, lead_brake, CCC;
+- row 217, off-road, lead_brake, CCS.
+- None is stuck: the stuck class of the validation panel (#6, #168) shows up once in 500 scenes here, and only for 24M.
+
+**Against the gate on a fresh panel:**
+- A driver whose true T1 rate is 99.0% passes with probability 98.7%; at 98.4%, 81.7%.
+- The 99.0% figure is the best of four variants measured here, so it is optimistic by that selection.
+- For comparison, d17 scored 496/498 on this panel, which it was tuned on (environment v2), and 99.4% in qualification attempt 3.
+
+**Decision for the author:** qualification attempt 4 on T1 (`scripts.qualify --attempt 4 --tiers T1`, a new 500-scene panel, panel seed 1004) with rl10 31.6M + `guard_change_s` 1.5.
+- **On a PASS:** the script copies the model to `models/sut.zip` and rewrites `models/QUALIFIED.json`, replacing d17 as the frozen SUT for the study. d17 stays in `runs/driver/d17/model_best_bc.zip` (same hash, ec548f5347f8), and QUALIFIED.json is in git.
+- **On a FAIL:** the attempt-4 panel becomes development data.
