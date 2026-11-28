@@ -3061,3 +3061,15 @@ The panel was new: panel seed 1004, 500 scenes, each run with the SUT and all th
 **Tests:** the three reward tests in `tests/test_pure_rl_reward.py` drove "models/sut.zip" as d17, building variants of d17's steering. They now load d17's own file, so they keep testing d17. The reward, core and search tests pass (27).
 
 **Not done:** the README and docs still describe d17 as the frozen SUT. The study (4 search methods × 10 seeds), RQ4 and the report now run on this SUT.
+
+## 2026-11-28 — the adversary study: pipeline checked with a pure-RL driver; DESIGN.md updated for the new SUT
+
+At the author's request ("okay so now is the adversary part").
+- **No search results exist yet:** there is no `runs/search`, so nothing was run against d17 that could mix with the new SUT.
+- **Old check runs set aside:** `runs/search_check` held the pipeline check from 2026-11-01, with that day's check model. A rerun of `--check` skipped those finished runs, so the folder was moved to `runs/search_check_2026-11-01`, not deleted.
+- **Pipeline check:** `scripts.run_search --check` (T2, 28 evaluations per method, seed 101), on the newest check model `runs/driver/rl11_check/model_best.zip`. That model is a pure-RL discrete driver with the corrected guard (rl10's 24M plus 1,024 steps). All four methods ran end to end in about 5 min. Valid failures: random 3, CMA-ES 2, BO 4, RL 1. The check's T2 failures are frequent and each brings a replay and three reference episodes, so this says nothing about the real T1 timing.
+- **DESIGN.md:**
+  - The SUT section now describes the pure-RL driver: network, controller with the 1.5 s side guard, reward, training chain, and how the checkpoint was chosen. d17 is kept as "the earlier SUT".
+  - The attempt-4 result was added, the pure-RL runs were added to "what was tried", and the timing note says the 70 min per seed was measured with d17.
+
+**Next:** the 40 search runs, `scripts.run_search --hours 8` repeated until done, in preregistered order (seed 101 for random, CMA-ES, BO and RL, then 202, …, 1010). The first seed measures the timing with this SUT.
