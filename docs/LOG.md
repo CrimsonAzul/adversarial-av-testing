@@ -2981,3 +2981,27 @@ The controller is the only change from rl10: same reward, fixed learning rate an
   - rl11's first start began from 24,035,328 steps with 6 simulators. An update during training was refused. STOP saved at 24,040,128 steps, and the driver file records `guard_change_s: 1.5`.
   - The join was tested.
 - **Bug found by that test:** `findstr /x` never matched git's LF-terminated lines, so the pre-rename case was refused. It now uses `findstr /b` on the 40-character hash.
+
+## 2026-11-28 — rl11 (fixed side guard in the loop) is worse than rl10 with the fix applied at test time
+
+rl11 trained on the friend's laptop from 24.04M (rl10's best) to 34.0M steps, at 126–170 steps/s. It was stopped with STOP at 07:44 on 2026-11-28. Its folder was copied back into `runs/driver/rl11`, and the STOP file was then removed. The driver files record `guard_change_s: 1.5`, and config.json records yield_other_guard, init rl10 best, progress_corner and 3e-5.
+
+| T1 validation (200 scenes) | Success | Collision | Off-road | Stuck | T2 | T3 |
+|---|---|---|---|---|---|---|
+| Baseline: rl10 24M with the same guard, no retraining | **98.0% (196)** | 1 | 1 | 2 | – | – |
+| rl11 26.0M | 94.5% (189) | 4 | 5 | 2 | 87.5% | 54.0% |
+| rl11 28.0M | 95.5% (191) | 2 | 5 | 2 | 88.0% | 58.0% |
+| rl11 30.0M (model_best) | 96.0% (192) | 3 | 4 | 1 | 85.5% | 58.5% |
+| rl11 32.0M | 93.5% (187) | 3 | 8 | 2 | 84.5% | 61.5% |
+| **rl11, all four** | 94.9% (759/800) | 3.0 per validation | 5.5 | 1.75 | | |
+| rl10, all five (old guard) | 96.1% (961/1000) | 3.0 | 3.2 | 1.6 | | |
+
+**Judged** by the criteria set when it was set up:
+- **Not better:** every validation is below the baseline's 196, and the best (192) is 4 scenes under it.
+- **Stop rule not triggered:** none was under 89%.
+- **Off-road came back:** 5.5 per validation, against 3.2 for rl10 and 1 for the baseline. Lane-change collisions were not checked per scene.
+- **Possible explanation, not tested:** training at lr 3e-5 moves the policy by more than the guard's gain. rl10's own checkpoints also swung by 3–4 scenes between validations. The two checkpoints measured with the guard at test time (rl10 24M and 31.6M) both reached 196.
+
+**Best candidate so far:** rl10's 24M or 31.6M checkpoint with `guard_change_s` 1.5 at test time, 196/200 on the 200-scene validation panel. That panel was used to find the failures and choose the fix, so the figure is optimistic.
+
+**Next (proposed):** an independent estimate, before any qualification attempt or further training. The 500-scene T1 panel of the failed attempt 1 is development data, and no pure-RL choice was made on it.
