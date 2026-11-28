@@ -7,12 +7,12 @@
 [![Python](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.15%20CPU-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![MetaDrive](https://img.shields.io/badge/simulator-MetaDrive%200.4.3-1f6feb)](https://github.com/metadriverse/metadrive)
-[![SUT](https://img.shields.io/badge/driver-qualified%20on%20T1-2ea44f)](docs/QUALIFICATION.md)
+[![SUT](https://img.shields.io/badge/pure--RL%20driver-qualified%20on%20T1-2ea44f)](docs/QUALIFICATION.md)
 [![Study](https://img.shields.io/badge/search%20study-not%20run%20yet-lightgrey)](docs/RUNBOOK.md)
 
-<img src="docs/assets/hero.gif" width="860" alt="The frozen driver d17 handling a hard-braking lead car, a broken-down car and a cut-in, seen from above">
+<img src="docs/assets/hero.gif" width="860" alt="The frozen pure-RL driver handling a hard-braking lead car, a broken-down car and a cut-in, seen from above">
 
-<sub>The frozen driver <b>d17</b> on its three showcase scenes, seen from above at 2× speed. In each panel our car is the box in the lower middle, driving up the page.</sub>
+<sub>The frozen driver, trained by pure reinforcement learning (<b>rl10</b>), on its three showcase scenes, seen from above at 2× speed. In each panel our car is the box in the lower middle, driving up the page.</sub>
 
 </div>
 
@@ -20,9 +20,9 @@
 
 <div align="center">
 
-| **1.47 M** | **99.4 %** | **0.4 %** | **4 × 10 × 1,000** |
+| **1.36 M** | **98.2 %** | **1.4 %** | **4 × 10 × 1,000** |
 |:---:|:---:|:---:|:---:|
-| parameters in the end-to-end driver | success on 496 held-out T1 scenes | crash rate on those scenes | search methods × seeds × evaluations |
+| parameters in the driving network | success on 495 held-out T1 scenes | crash rate on those scenes | search methods × seeds × evaluations |
 
 </div>
 
@@ -38,7 +38,11 @@ A learned driving policy can pass a random-testing exam and still have failures 
 
 All four get exactly the same simulator budget.
 
-The system under test is an **end-to-end neural driver** that reads 813 sensor values ten times per second and outputs steering and throttle/brake, with no hand-written rules in between. It was trained in [MetaDrive](https://github.com/metadriverse/metadrive) by imitating a privileged rule-based teacher, then frozen after passing a strict, preregistered qualification gate.
+The system under test is a **neural driver trained by reinforcement learning alone**: PPO from random weights in [MetaDrive](https://github.com/metadriverse/metadrive), with no teacher and no imitation.
+- Ten times per second it reads 813 sensor values and chooses a lane (left, keep or right) and one of nine throttle/brake levels.
+- A rule-based controller turns those choices into steering. It also brakes in emergencies and refuses lane changes into a blocked lane or into a car alongside.
+- It was frozen after passing a strict, preregistered qualification gate on 28 November 2026.
+- It replaced the first qualified driver, d17, an end-to-end network trained by imitation ([below](#the-earlier-driver-d17)).
 
 Only **valid failures** count. A valid failure:
 - is inside the driver's operational design domain (ODD);
@@ -76,11 +80,11 @@ No direction is assumed; negative or inconclusive answers are reported as such (
 flowchart LR
     subgraph build ["1 · Build the driver"]
         direction TB
-        T["Rule-based teacher<br/>privileged state, 60 km/h"] -->|"labels every state<br/>(DAgger)"| D["End-to-end driver<br/>813 inputs → steering, throttle"]
+        T["PPO in MetaDrive<br/>reward: progress, safety, cornering"] -->|"31.6 M steps,<br/>no imitation"| D["Driver network + controller<br/>813 inputs → lane, throttle"]
     end
     subgraph gate ["2 · Qualify"]
         direction TB
-        Q{"500 fresh scenes<br/>per tier"} -->|"T1 passed"| F["Frozen SUT<br/>d17"]
+        Q{"500 fresh scenes<br/>per tier"} -->|"T1 passed"| F["Frozen SUT<br/>rl10"]
     end
     subgraph hunt ["3 · Hunt for failures"]
         direction TB
@@ -109,7 +113,7 @@ Ranges are bounded to plausible values, so no scene needs filtering afterwards (
 ### 2 · The driver
 
 <details>
-<summary><b>Inputs, network and training</b> (click to expand)</summary>
+<summary><b>Inputs, network, controller, reward and training</b> (click to expand)</summary>
 <br>
 
 **Inputs: 813 values in [0, 1], plus their change over the last 0.2 s.**
@@ -120,29 +124,49 @@ Ranges are bounded to plausible values, so no scene needs filtering afterwards (
 - ego state;
 - a 13-value lane model: the lane centre up to 40 m ahead, the lane width and the neighbouring lanes, as a lane-detection camera reports it.
 
-**Network.**
-- A 3 × 512 SiLU trunk with two heads:
-  - **lane intent** (left / keep / right);
-  - **throttle/brake** as one of 9 levels.
-- A separate 2 × 256 **steering** network on the 77 ego and lane values, with one steering output per intent.
-- 1,470,735 parameters. The outputs drive the car directly.
+**Network: the PPO policy.**
+- A 3 × 512 trunk on 1,626 inputs: the 813 values and their change over the last 0.2 s.
+- Two heads: **lane** (left / keep / right) and **throttle/brake** as one of 9 levels.
+- 1,364,492 parameters. A value network of the same size is used only in training.
 
-**Teacher.**
-- MetaDrive's IDM at a 60 km/h cruise, passing stopped objects.
-- PD steering along the route.
+**Controller.** The network never steers; this layer does, from its choices. It is the layer the imitation drivers d8–d13 drove through.
+- PD steering along the route, towards the lane the network chose.
 - Emergency braking below 2.5 s to collision, and predictive braking for vehicles crossing its path within 3 s.
-- It reads the true map and every vehicle's exact state. The student never does.
+- Lane-change guards. A change is replaced by "keep" when the target lane holds a stopped object nearer than its own lane's, or when moving over would meet a car alongside.
+- The side guard expects a change to take 1.5 s. The original 3 s let the driver change lanes into a car it was passing (corrected before qualification; [log](docs/LOG.md), 27 November).
 
-**Training: DAgger imitation.**
-- 13 rounds of 600 episodes over all three tiers. The teacher drives round 0; the student drives a growing share after that, and the teacher labels every state either way.
-- 1.4 M aggregated samples, 20 epochs per round.
-- The round with the best validation over 200 unseen scenes per tier is kept: round 11.
-- 11.6 h on a laptop CPU.
+**Reward**, per step:
+- **Progress:** 1 point per metre along the route, counted up to 60 km/h and scaled by lane centring.
+- **Outcomes:** −10 for a collision or leaving the road, −30 for getting stuck or timing out, +20 for arriving.
+- **Standing still:** a cost when the path is clear, growing with brake pressure.
+- **Passing:** a small reward for moving towards a free lane while a stopped object blocks the ego's own.
+- **Cornering:** a cost of 0.1 per m/s² of lateral acceleration above 5 m/s² on curves.
 
-Also tried and documented in the [log](docs/LOG.md): PPO driver training, a planner over a PID controller, an object-list input, a holding-brake teacher, and PPO fine-tuning of the end-to-end network.
+**Training: PPO on T1 scenes**, 6 simulators in parallel, three runs in a chain:
+- **rl9:** from random weights, through a 7-lesson curriculum, from an empty road to the full scene mix, to its best validation at 16.0 M steps.
+- **rl9ft:** fine-tuned at a fixed learning rate of 3·10⁻⁵, to its best at 20.0 M.
+- **rl10:** the same, with the cornering cost added, to the frozen 31.6 M checkpoint.
+- About 36 h of training on laptop CPUs, plus validation.
+
+The eleven pure-RL runs before it are in the [log](docs/LOG.md). End-to-end steering never got past an obstacle (rl1–rl5). A lane command with a controller did (rl6 on). A discrete lane choice stopped the command hovering at its threshold (rl9).
 </details>
 
+<p align="center"><img src="docs/assets/training_curve_rl.png" width="720" alt="T1 validation success of the pure-RL driver over 31.6 million PPO steps, rising from 80.5 % to 97–97.5 %, and 98 % for the frozen checkpoint with the side-guard fix"></p>
+
+<details id="the-earlier-driver-d17">
+<summary><b>The earlier driver, d17</b>: imitation learning, qualified 10 November, replaced 28 November</summary>
+<br>
+
+d17 was an **end-to-end network** that steered the car itself, trained by imitating a privileged rule-based teacher.
+- **Network:** a 3 × 512 SiLU trunk with heads for lane intent and 9 throttle levels, plus a 2 × 256 steering network. 1,470,735 parameters, whose outputs drove the car directly.
+- **Teacher:** MetaDrive's IDM at a 60 km/h cruise, passing stopped objects, with PD steering and the same emergency and predictive braking. It read the true map and every vehicle's exact state.
+- **Training:** DAgger, 13 rounds of 600 episodes over all three tiers. 1.4 M aggregated samples, round 11 kept, 11.6 h on a laptop CPU.
+- **Qualification:** T1 in attempt 3 at 99.4 %. The author then set out to replace it with a driver trained by reinforcement learning alone, which attempt 4 did.
+
+Its model stays in `runs/driver/d17/` (SHA-256 `ec548f5347f8…`).
+
 <p align="center"><img src="docs/assets/training_curve.png" width="720" alt="Validation success of d17 per DAgger round for T1, T2 and T3"></p>
+</details>
 
 ### 3 · Qualification gate
 
@@ -181,20 +205,23 @@ Every episode starts from an identical simulator state (environment v3), so a re
 
 ## Results so far
 
-### Qualification: attempt 3, 10 November 2026
+### Qualification: attempt 4, 28 November 2026 (the pure-RL driver)
 
 | Tier | Solvable scenes | Success | Wilson 95 % LB | Crash rate | Verdict |
 |---|---:|---:|---:|---:|:---:|
-| T3 (hard) | 382 | 90.1 % | 0.866 | 8.9 % | ❌ |
-| T2 (medium) | 455 | 96.7 % | 0.946 | 3.3 % | ❌ |
-| **T1 (easy)** | **496** | **99.4 %** | **0.982** | **0.4 %** | ✅ **ODD** |
+| **T1 (easy)** | **495** | **98.2 %** | **0.966** | **1.4 %** | ✅ **ODD** |
 
-Each tier's exam score is within a point of its score on the development panels, so the development scenes predicted the real exam well. Full history: [QUALIFICATION.md](docs/QUALIFICATION.md).
+- **Failures:** 3 collisions, 4 off-road exits and 2 stuck.
+- **Margin:** it passed by one scene; 485 of 495 would have failed.
+- **T2 and T3 were not attempted.** The driver trained on T1 only, and the frozen checkpoint scored 86 % on T2 and 58 % on T3 in validation.
+- **Development estimate:** 99.0 % on the 498 solvable scenes of the failed attempt-1 panel. That was the best of four variants measured there, which is why it came out about a point high.
+
+**Earlier, attempt 3, 10 November 2026 (d17):** T3 90.1 % ❌, T2 96.7 % ❌, **T1 99.4 % ✅**. Full history: [QUALIFICATION.md](docs/QUALIFICATION.md).
 
 ### Adversarial search
 
 > [!IMPORTANT]
-> The 40 search runs (4 methods × 10 seeds) have not been run yet. Timing on T1 measured about 70 minutes per seed for all four methods. Results will be written to `reports/RESULTS.md` by `scripts.report`, rebuilt from the per-episode logs.
+> The 40 search runs (4 methods × 10 seeds) have not been run yet. With d17, timing on T1 measured about 70 minutes per seed for all four methods; it will be measured again with the new driver. Results will be written to `reports/RESULTS.md` by `scripts.report`, rebuilt from the per-episode logs.
 
 ## Getting started
 
@@ -206,17 +233,21 @@ cd adversarial-av-testing
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
-.\.venv\Scripts\python.exe -m pytest -q          # 80 tests, including real-simulator replay tests
+.\.venv\Scripts\python.exe -m pytest -q          # 109 tests, including real-simulator replay tests
 ```
 
 **Pipeline commands:**
 
 ```powershell
-# 1. train the driver (DAgger imitation, ~12 h)
-.\.venv\Scripts\python.exe -m scripts.pretrain_bc --name d17 --tier all --controller yield_pd --action e2e --rounds 12 --brake-weight 3
+# 1. train the driver: pure RL (PPO) in three runs, ~36 h in all; each resumes with the same command
+.\.venv\Scripts\python.exe -m scripts.train_rl --name rl9 --tiers T1 --actions discrete --hours 200
+.\.venv\Scripts\python.exe -m scripts.train_rl --name rl9ft --tiers T1 --actions discrete --init rl9 --init-model best --lr 3e-5 --hours 200 --no-stop
+.\.venv\Scripts\python.exe -m scripts.train_rl --name rl10 --tiers T1 --actions discrete --init rl9ft --init-model best --lr 3e-5 --reward progress_corner --hours 200 --no-stop
+# record the side guard's 1.5 s lane-change time in the 31.6 M checkpoint's controller settings
+.\.venv\Scripts\python.exe -c "import torch, json, zipfile; from avtest.tactical import CONTROLLER_ENTRY, copy_with_controller; src = r'runs\driver\rl10\checkpoints\steps_0031627632.zip'; copy_with_controller(src, r'runs\driver\rl10\rl10_31M_guard1.5.zip', {**json.loads(zipfile.ZipFile(src).read(CONTROLLER_ENTRY)), 'guard_change_s': 1.5})"
 
-# 2. qualification gate: T3 → T2 → T1, freezes the first tier passed
-.\.venv\Scripts\python.exe -m scripts.qualify --model runs\driver\d17\model_best_bc.zip --attempt 3 --workers 8
+# 2. qualification gate: freezes the first tier passed (default order T3 → T2 → T1)
+.\.venv\Scripts\python.exe -m scripts.qualify --model runs\driver\rl10\rl10_31M_guard1.5.zip --attempt 4 --tiers T1 --workers 8
 
 # 3. search runs for RQ1–RQ3 (all methods × seeds, resumable sessions)
 .\.venv\Scripts\python.exe -m scripts.run_search --hours 8
@@ -229,7 +260,7 @@ py -3.11 -m venv .venv
 Every long job resumes when you run the same command again. Create a `PAUSE` file in its output folder to stop at the next safe point, or `STOP` to stop at once. Step-by-step notes are in the [runbook](docs/RUNBOOK.md).
 
 > [!NOTE]
-> Model files (`*.zip`) are not stored in the repository. The frozen driver's SHA-256 and settings are in [`models/QUALIFIED.json`](models/QUALIFIED.json), and every search run checks `models/sut.zip` against them before it starts.
+> Model files (`*.zip`) are not stored in the repository. The frozen driver's SHA-256 and settings are in [`models/QUALIFIED.json`](models/QUALIFIED.json), and every search run checks `models/sut.zip` against them before it starts. A model file rebuilt with the commands above has the same weights and settings, but not the same hash: zip files record when they were written.
 
 ## Repository layout
 
@@ -237,8 +268,9 @@ Every long job resumes when you run the same command again. Create a `PAUSE` fil
 avtest/
 ├── scenario.py      θ ∈ [0,1]^12 → MetaDrive scene (roads, lanes, traffic, one scripted event)
 ├── sim.py           environment: events, lane model, telemetry, outcomes (v3: repeatable episodes)
-├── policy.py        the driver's network (EndToEndModel), frame history and imitation fit
-├── tactical.py      the teacher and its controller (PD steering, emergency and predictive braking)
+├── policy.py        driver networks: PureRLModel (the PPO policy) and EndToEndModel (d17), frame history
+├── pure_rl.py       pure-RL training environment: rewards, curriculum lessons
+├── tactical.py      the controller (steering, emergency and predictive braking, lane-change guards) and teachers
 ├── drivers.py       the frozen SUT and the reference drivers (60 km/h IDM, cautious IDM, expert)
 ├── evaluate.py      parallel evaluator: SUT episode, replay, references → one record per scene
 ├── severity.py      the shared objective every search method maximises
@@ -250,10 +282,11 @@ avtest/
 ├── records.py       append-only episode records, hashes and control files
 ├── finetune.py      PPO fine-tuning of the driver (tried, not adopted)
 └── progress.py      validation panel, showcase recordings, progress charts
-scripts/             pretrain_bc · qualify · run_search · rq4 · report · evaluate_controller ·
+scripts/             train_rl · qualify · run_search · rq4 · report · evaluate_controller · pretrain_bc ·
                      watch_driver · inspect_scenario · calibrate_references · train_driver · finetune_rl
-tests/               80 tests: seeds, scenario decoding, severity and statistics; real-simulator episodes
-                     and replays; the driver's network and training; search ledgers, pause and resume
+tests/               109 tests: seeds, scenario decoding, severity and statistics; real-simulator episodes
+                     and replays; the controller; the drivers' networks, rewards and training;
+                     search ledgers, pause and resume
 docs/                design, scenario space, runbook, decision log, qualification record
 ```
 
