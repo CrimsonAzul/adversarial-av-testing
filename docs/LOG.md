@@ -3073,3 +3073,20 @@ At the author's request ("okay so now is the adversary part").
   - The attempt-4 result was added, the pure-RL runs were added to "what was tried", and the timing note says the 70 min per seed was measured with d17.
 
 **Next:** the 40 search runs, `scripts.run_search --hours 8` repeated until done, in preregistered order (seed 101 for random, CMA-ES, BO and RL, then 202, …, 1010). The first seed measures the timing with this SUT.
+
+**2026-11-28, the study prepared for the laptop.** At the author's request ("The laptop"):
+- **Pushed:** 45c6c8d..9612f77, so the laptop gets attempt 4's `models/QUALIFIED.json` through `4_UPDATE_CODE.cmd`.
+- **Pack** in `C:\Users\extro\Documents\search_move`: `avtest_search_pack.zip` (30.2 MB), also as six parts of up to 5.2 MB with `JOIN.cmd`. It holds:
+  - `models/sut.zip`, the exact qualified file (3aadd71cdda8). A rebuilt copy would get another hash, and `qualified_sut` would refuse it.
+  - `2_START_search.cmd`: `scripts.run_search --hours 200 --workers 4` through the stay-awake launcher (lock `runs/search.lock`). It first refuses if the study is running, then clears PAUSE and STOP files left in the run folders. `--workers 4` is fixed because each run records its batch size and must keep it.
+  - `3_STOP_search.cmd`: writes PAUSE into every unfinished run folder; a run stops after its current batch, or the RL adversary after its current update.
+  - `4_UPDATE_CODE.cmd`, which now also refuses while the study runs.
+  - `READ_ME_search.txt`.
+- **Tested on a mock-up of the laptop folder** (rl10 bundle plus rl11 pack, linked at 272cb58, this PC's venv):
+  - Before the code update the study refused to start: "models/sut.zip does not match models/QUALIFIED.json", the old record being d17's.
+  - After it, the folder was at 9612f77.
+  - random_s101 started on T1 with the frozen SUT's hash and batch 4. A code update was refused while it ran.
+  - PAUSE stopped it at 44 evaluations, and the next start cleared PAUSE and continued the same run to 56.
+  - A first rough timing on this PC: 40 evaluations of random search in 94 s including start-up, then 3–7 s per batch of 4.
+  - The join was tested.
+- **Not started on the laptop.** Results come back by copying `runs/search`.
