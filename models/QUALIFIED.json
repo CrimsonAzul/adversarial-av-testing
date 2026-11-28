@@ -1,32 +1,45 @@
 {
-  "attempt": 3,
+  "attempt": 4,
   "controller": {
-    "end_to_end": true
+    "aeb_ttc": 2.5,
+    "commit": false,
+    "guard_change_s": 1.5,
+    "lat_cap": 1.0,
+    "lat_cap_kmh": 30.0,
+    "lc_guard_m": 70.0,
+    "other_side": true,
+    "route_steer": true,
+    "side_guard": true,
+    "smooth": 0.5,
+    "steer_ref_kmh": 40.0,
+    "threshold": 0.3,
+    "yield_accel": true,
+    "yield_s": 3.0
   },
-  "model_sha256": "ec548f5347f88dd5b8552f9a2d6c9fe2cd91cc5ba1d323ea64237ffdf90e3db3",
+  "model_sha256": "3aadd71cdda8a01fc05ed8dd81a1f2df29122492e93f8c408b99374c23da50f9",
   "obs_size": 813,
   "result": {
-    "collision_offroad_rate": 0.004032258064516129,
+    "collision_offroad_rate": 0.014141414141414142,
     "outcomes": {
-      "collision": 0,
-      "offroad": 2,
-      "stuck": 1,
-      "success": 493,
+      "collision": 3,
+      "offroad": 4,
+      "stuck": 2,
+      "success": 486,
       "timeout": 0
     },
     "passed": true,
-    "reference_solvable": 496,
+    "reference_solvable": 495,
     "scenes": 500,
-    "success_rate": 0.9939516129032258,
-    "sut_success": 493,
-    "sut_success_on_unsolvable": 3,
-    "unsolvable_scenes": 4,
+    "success_rate": 0.9818181818181818,
+    "sut_success": 486,
+    "sut_success_on_unsolvable": 5,
+    "unsolvable_scenes": 5,
     "wilson_95": [
-      0.9823699248365351,
-      0.9979409144365542
+      0.9658100532042188,
+      0.9904055771639361
     ]
   },
-  "source": "runs\\driver\\d17\\model_best_bc.zip",
+  "source": "runs\\driver\\rl10\\rl10_31M_guard1.5.zip",
   "tier": "T1",
-  "utc": "2026-11-10T03:07:23.203923+00:00"
+  "utc": "2026-11-28T09:07:41.814704+00:00"
 }

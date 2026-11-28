@@ -17,6 +17,8 @@ from avtest.pure_rl import STALL_COST, STALL_KMH, PureRLEnv
 from avtest.tactical import TacticalController
 
 GAMMA = 0.99
+# the imitation driver d17 these tests drive and vary; it was models/sut.zip until attempt 4 froze rl10 (LOG.md, 2026-11-28)
+D17 = "runs/driver/d17/model_best_bc.zip"
 
 
 class Brake:
@@ -70,7 +72,7 @@ def returns(reward: str, scenes: int = 6, difficulty: float = 0.3) -> dict:
     curriculum's starting difficulty, where PPO starts from random weights."""
     env = PureRLEnv(("T1", "T2", "T3"), None, seed=11, reward=reward)
     env.set_difficulty(difficulty)
-    d17 = SUTDriver("models/sut.zip")
+    d17 = SUTDriver(D17)
     drivers = {"brake": Brake(), "beginner_slow": Beginner(0.3), "beginner_fast": Beginner(1.0),
                "creep": D17Steering(d17, "creep"), "shy": D17Steering(d17, "shy"),
                "blind": D17Steering(d17, "blind"), "reckless": D17Steering(d17, "reckless"), "d17": d17}
@@ -178,7 +180,7 @@ def test_passing_hint_pays_for_moving_to_the_free_lane_and_nothing_for_waiting()
     for reward in ("progress_stall", "progress_pass"):
         env = PureRLEnv(reward=reward)
         try:
-            rewards, _, outcome = drive(env, scene, driver=SUTDriver("models/sut.zip"))
+            rewards, _, outcome = drive(env, scene, driver=SUTDriver(D17))
             assert outcome == "success"
             waited, _, stuck = drive(env, scene, waiter)
             assert stuck == "stuck"
@@ -235,7 +237,7 @@ def test_progress_corner_is_progress_go_minus_the_cornering_cost():
         theta[names.index(name)] = x
     scene = sc.decode(theta, seeds.draw(np.random.default_rng(0), "train"), "T1")
     assert scene.values["map"] == "CCC"
-    d17 = SUTDriver("models/sut.zip")
+    d17 = SUTDriver(D17)
     runs = {}
     for reward in ("progress_go", "progress_corner"):
         env = PureRLEnv(reward=reward)

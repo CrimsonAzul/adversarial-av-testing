@@ -3038,3 +3038,26 @@ At the author's request ("Yes, measure it"). `scripts.evaluate_controller --atte
 **Decision for the author:** qualification attempt 4 on T1 (`scripts.qualify --attempt 4 --tiers T1`, a new 500-scene panel, panel seed 1004) with rl10 31.6M + `guard_change_s` 1.5.
 - **On a PASS:** the script copies the model to `models/sut.zip` and rewrites `models/QUALIFIED.json`, replacing d17 as the frozen SUT for the study. d17 stays in `runs/driver/d17/model_best_bc.zip` (same hash, ec548f5347f8), and QUALIFIED.json is in git.
 - **On a FAIL:** the attempt-4 panel becomes development data.
+
+## 2026-11-28 — qualification attempt 4: rl10 31.6M with the fixed side guard PASSES T1; it replaces d17 as the frozen SUT
+
+At the author's request ("Yep"). Command, with the candidate first copied to a stable path (sha256 3aadd71cdda8, the same file as `runs/diagnose/rl10_31M_guard1.5.zip`):
+
+    .venv\Scripts\python.exe -m scripts.qualify --model runs\driver\rl10\rl10_31M_guard1.5.zip --attempt 4 --tiers T1 --workers 8
+
+The panel was new: panel seed 1004, 500 scenes, each run with the SUT and all three reference drivers. The run finished at 09:07 (about 40 min).
+
+**Result:** PASS.
+- **Success:** 486/495 = 98.18%, over the 495 scenes a reference driver completes (gate ≥ 98%).
+- **Wilson 95%:** [0.966, 0.990] (gate: lower bound ≥ 0.96).
+- **Collision + off-road:** 1.4% (gate ≤ 2%).
+- **Failures:** collision 3, off-road 4, stuck 2. It also completed 5 of the 5 scenes no reference completed.
+- **Margin:** one more failure (485/495 = 97.98%) would have failed. The development-panel estimate of 99.0% was optimistic, as noted, because it was the best of four variants.
+
+**Frozen by the script:** `models/sut.zip` is now this model, and `models/QUALIFIED.json` records tier T1, attempt 4, sha256 3aadd71cdda8 and its controller (OTHER_SIDE_CONTROLLER plus `guard_change_s: 1.5`). `drivers.qualified_sut` accepts it, and SUTDriver loads it with the 1.5 s guard.
+- d17, the imitation driver frozen in attempt 3 (99.4% on T1), is no longer the SUT. Its model stays at `runs/driver/d17/model_best_bc.zip` (sha256 ec548f5347f8), and its QUALIFIED.json is in git history.
+- **The pure-RL goal set on 2026-11-11 is met:** a driver trained by reinforcement learning, with no imitation, passed the same gate on a fresh panel. Its controller is the imitation drivers' controller with the side guard's lane-change time corrected.
+
+**Tests:** the three reward tests in `tests/test_pure_rl_reward.py` drove "models/sut.zip" as d17, building variants of d17's steering. They now load d17's own file, so they keep testing d17. The reward, core and search tests pass (27).
+
+**Not done:** the README and docs still describe d17 as the frozen SUT. The study (4 search methods × 10 seeds), RQ4 and the report now run on this SUT.
