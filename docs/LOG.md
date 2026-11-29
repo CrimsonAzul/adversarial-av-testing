@@ -3118,3 +3118,19 @@ The 40 runs ran on the friend's laptop and were copied back into `runs/search` (
 - **BO** finds many valid failures (64.9) but in few cells. It keeps exploiting one region: the most failures but the fewest distinct ones, and the lowest entropy.
 
 **Still to do:** RQ4 (`scripts.rq4`: each frozen RL generator against random, 300 scenes each on held-out map seeds), then the report again. The README still says the study has not run.
+
+**2026-11-29, RQ4 prepared for the laptop.** At the author's request ("The laptop"):
+- **No code update needed:** the laptop already has `scripts/rq4.py` (unchanged since 9612f77), `models/sut.zip` and the finished `runs/search` with the frozen generators (`rl_s<seed>/rl/generator.zip`).
+- **Pack** `C:\Users\extro\Documents\rq4_move\avtest_rq4_pack.zip` (4.7 KB):
+  - `2_START_rq4.cmd`: `scripts.rq4 --workers 4` through the stay-awake launcher (lock `runs/rq4.lock`), after checking that the venv, `models/sut.zip` and `runs/search/rl_s1010/done.json` exist.
+  - `4_UPDATE_CODE.cmd`, which also refuses while RQ4 runs.
+  - `READ_ME_rq4.txt`.
+  - RQ4 has no PAUSE file: it is stopped by closing its window, and the next start continues each arm from its logged rows. JsonlLog drops a torn last line.
+- **Tested on a mock-up laptop folder** (code at HEAD, a copy of the frozen SUT, junctions to this PC's venv and `runs/search`, removed before cleanup):
+  - rl_frozen seed 101 ran on held-out map seeds with the frozen SUT's hash: 24 scenes in 172 s including start-up.
+  - A code update was refused while it ran.
+  - A hard kill of the process tree left no processes. The restart continued from 24 to 36, with indices 0–35 and no gap or duplicate.
+- **Two launcher fixes** (`setup/run_awake.py`), from that test:
+  - The idle check crashed if a run's parent folder did not exist; it now creates it.
+  - Its refusal message named a stop file even where none exists (RQ4); it now says "close its window" then.
+- **Not started on the laptop.** RQ4 should take about 2–3 h there.
