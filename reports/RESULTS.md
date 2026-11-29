@@ -58,4 +58,4 @@ Per-seed values are shown above; with few seeds the bootstrap intervals are unst
 
 ## RQ4: frozen RL generator vs random on held-out map seeds
 
-Not run yet.
+Seeds [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]: unique valid failure cells, frozen RL − random: 14.80 [12.70, 16.90]

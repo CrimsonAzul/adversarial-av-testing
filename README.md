@@ -8,7 +8,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.15%20CPU-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![MetaDrive](https://img.shields.io/badge/simulator-MetaDrive%200.4.3-1f6feb)](https://github.com/metadriverse/metadrive)
 [![SUT](https://img.shields.io/badge/pure--RL%20driver-qualified%20on%20T1-2ea44f)](docs/QUALIFICATION.md)
-[![Study](https://img.shields.io/badge/search%20study-not%20run%20yet-lightgrey)](docs/RUNBOOK.md)
+[![Study](https://img.shields.io/badge/search%20study-done-2ea44f)](reports/RESULTS.md)
 
 <img src="docs/assets/hero.gif" width="860" alt="The frozen pure-RL driver handling a hard-braking lead car, a broken-down car and a cut-in, seen from above">
 
@@ -220,8 +220,27 @@ Every episode starts from an identical simulator state (environment v3), so a re
 
 ### Adversarial search
 
-> [!IMPORTANT]
-> The 40 search runs (4 methods × 10 seeds) have not been run yet. With d17, timing on T1 measured about 70 minutes per seed for all four methods; it will be measured again with the new driver. Results will be written to `reports/RESULTS.md` by `scripts.report`, rebuilt from the per-episode logs.
+All 40 runs (4 methods × 10 seeds × 1,000 evaluations) ran on T1 against the frozen pure-RL driver, about 19.5 h of compute. Every failure the driver showed repeated exactly on replay. The table gives means over the 10 seeds; per-seed values are in [RESULTS.md](reports/RESULTS.md), rebuilt from the per-episode logs by `scripts.report`.
+
+| Method | Unique valid failures per 1,000 evaluations | vs random (95 % CI) | Unavoidable share (RQ2) | Failure-cell entropy (RQ3) |
+|---|---:|---:|---:|---:|
+| **RL adversary** | **53.1** | **+28.7** [23.6, 34.2] | 8.3 % | **5.70 bits** |
+| CMA-ES | 39.7 | +15.3 [10.2, 20.0] | 7.0 % | 5.27 bits |
+| Random | 24.4 | – | 5.6 % | 4.58 bits |
+| Bayesian optimisation | 13.0 | −11.4 [−15.9, −6.5] | 4.5 % | 2.81 bits |
+
+- **RQ1, efficiency.** The RL adversary finds the most distinct failures, but it starts slower: it learns from its own results.
+  - Against CMA-ES, the best baseline, it is behind at 250 evaluations, level at 500, and ahead at 1,000 by +13.4 unique failures [5.8, 21.7], in 9 of 10 seeds.
+  - **The preregistered primary contrast** (RL − CMA-ES on the area under the discovery curve, which rewards early finds) is **+1.48 [−2.64, 6.53]: inconclusive**. The +13.4 at 1,000 evaluations is a secondary measure.
+- **RQ2, validity.** Few failures are unavoidable for any method. The RL adversary proposes slightly more of them (8.3 %), despite its penalty for doing so.
+- **RQ3, diversity.** The RL adversary's failures spread over the most parameter cells. Bayesian optimisation finds many failures but keeps returning to the same few kinds.
+- **RQ4, generalisation.** Frozen after each search run, the RL generator was matched against random search on 300 scenes of held-out map seeds:
+  - **21.6 against 6.8 unique failures**, a difference of **+14.8 [12.7, 16.9]**, ahead in 10 of 10 seeds.
+  - Its share of unavoidable scenes was 10.9 % against random's 7.1 %.
+
+<p align="center"><img src="reports/discovery.png" width="720" alt="Discovery curves of unique valid failure cells over 1,000 SUT evaluations for every seed of the four methods: RL highest at the end, then CMA-ES, random and Bayesian optimisation"></p>
+
+The intervals are 95 % bootstrap intervals over the 10 matched seeds.
 
 ## Getting started
 

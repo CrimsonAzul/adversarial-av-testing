@@ -3134,3 +3134,16 @@ The 40 runs ran on the friend's laptop and were copied back into `runs/search` (
   - The idle check crashed if a run's parent folder did not exist; it now creates it.
   - Its refusal message named a stop file even where none exists (RQ4); it now says "close its window" then.
 - **Not started on the laptop.** RQ4 should take about 2–3 h there.
+
+## 2026-11-29 — RQ4 done: the frozen RL generator beats random on held-out map seeds
+
+RQ4 ran on the friend's laptop (`scripts.rq4 --workers 4`) and its `runs/rq4` was copied back. There are 20 runs (rl_frozen and random × 10 seeds), each 300 evaluations on the held-out split with the frozen SUT (3aadd71cdda8), T1, all with done.json. `scripts.report` was rerun.
+
+| Arm, 300 held-out scenes per seed | Unique valid failure cells | Valid failures | Invalid share | Cell entropy |
+|---|---|---|---|---|
+| Frozen RL generator | **21.6** (15–29) | 22.5 | 10.9% | 4.39 bits |
+| Random | 6.8 (3–10) | 6.8 | 7.1% | 2.68 bits |
+
+- **Frozen RL − random:** **+14.8 [12.7, 16.9]** unique cells, bootstrap over matched seeds. The frozen generator is ahead in all 10 seeds. Its advantage holds on map seeds it never saw, and it is larger relative to random (×3.2) than in the search runs (×2.2 at 1,000 evaluations).
+- **Consistency check:** random's rate on held-out seeds (6.8 per 300) matches its rate in the search runs (24.4 per 1,000, i.e. 7.3 per 300).
+- **README:** the study badge and section now show the RQ1–RQ4 results, with the primary contrast stated as inconclusive and the 1,000-evaluation difference as secondary.
