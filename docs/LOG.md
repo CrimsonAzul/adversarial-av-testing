@@ -3106,7 +3106,7 @@ The 40 runs ran on the friend's laptop and were copied back into `runs/search` (
 | RL adversary | 53.9 | **53.1** (39–68) | 22.06 | 8.3% | **5.70** |
 | CMA-ES | 40.9 | 39.7 (29–51) | 20.58 | 7.0% | 5.27 |
 | Random | 24.4 | 24.4 (19–32) | 12.42 | 5.6% | 4.58 |
-| BO | 64.9 | 13.0 (3–21) | 8.06 | 4.5% | 2.81 |
+| BO | 64.9 | 13.0 (3–21) | 8.05 | 4.5% | 2.81 |
 
 **Differences, matched seeds, bootstrap over seeds:**
 - **Against random:** RL +28.7 unique cells [23.6, 34.2] (AUC +9.64 [5.79, 14.02]). CMA-ES +15.3 [10.2, 20.0] (AUC +8.16). BO −11.4 [−15.9, −6.5] (AUC −4.36).
