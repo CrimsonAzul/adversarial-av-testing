@@ -84,3 +84,25 @@ def test_report_regenerates_from_logs(tmp_path, sut):
                     "--out", str(out), "--budget", "24"], check=True, cwd=ROOT)
     text = (out / "RESULTS.md").read_text(encoding="utf-8")
     assert "cmaes − random, seeds [101, 202]" in text and (out / "discovery.png").exists()
+
+
+def test_report_primary_contrast_is_unique_valid_failures_per_budget(tmp_path):
+    """docs/DESIGN.md, RQ1: the primary metric is unique valid failures per 1,000 evaluations, and the area under the
+    discovery curve is secondary. Here RL finds more unique failures than CMA-ES but later, so the two measures
+    disagree in sign; the primary line must give the unique-failure difference (it gave AUC until 2026-11-29)."""
+    from scripts.report import search_tables
+    budget = 10
+
+    def run(fail_at):
+        rows = [{"valid_failure": i in fail_at, "sut_failed": i in fail_at, "avoidable": True, "cell": [i],
+                 "outcome": "collision"} for i in range(budget)]
+        return {"config": {}, "rows": rows, "timing": [], "done": True}
+
+    runs = {"rl": {s: run({6, 7, 8, 9}) for s in (101, 202)},       # 4 unique failures, late: AUC 1.0
+            "cmaes": {s: run({0, 1, 2}) for s in (101, 202)},       # 3 unique failures, early: AUC 2.7
+            "random": {s: run({5}) for s in (101, 202)}}
+    lines = search_tables(runs, tmp_path, budget)
+    primary = next(line for line in lines if "Primary contrast" in line)
+    assert "rl − cmaes" in primary and "unique valid failures per 10 evaluations 1.00 [1.00, 1.00]" in primary
+    secondary = next(line for line in lines if line.startswith("- Secondary"))
+    assert "area under the discovery curve -1.70 [-1.70, -1.70]" in secondary

@@ -79,13 +79,20 @@ def search_tables(runs: dict, out: Path, budget: int) -> list[str]:
             lines.append(f"- {method} − random, seeds {matched}: unique cells {fmt(stats.bootstrap_mean(diff_unique))}; "
                          f"AUC {fmt(stats.bootstrap_mean(diff_auc))}")
     if "rl" in runs:
+        # docs/DESIGN.md, RQ1: primary metric unique valid failures per 1,000 evaluations; AUC is secondary. Until
+        # 2026-11-29 this line computed the primary contrast on AUC (LOG.md, 2026-11-29).
         baselines = [m for m in ("cmaes", "bo") if m in runs]
         if baselines:
-            best = max(baselines, key=lambda m: np.mean([stats.auc(r["rows"], budget) for r in runs[m].values()]))
+            unique = lambda m, s: stats.unique_failures(runs[m][s]["rows"], budget)
+            best = max(baselines, key=lambda m: np.mean([unique(m, s) for s in runs[m]]))
             matched = sorted(set(runs["rl"]) & set(runs[best]))
-            diff = [stats.auc(runs["rl"][s]["rows"], budget) - stats.auc(runs[best][s]["rows"], budget) for s in matched]
-            lines.append(f"- **Primary contrast** rl − {best} (best baseline by mean AUC), seeds {matched}: "
-                         f"AUC {fmt(stats.bootstrap_mean(diff))}")
+            diff = [unique("rl", s) - unique(best, s) for s in matched]
+            diff_auc = [stats.auc(runs["rl"][s]["rows"], budget) - stats.auc(runs[best][s]["rows"], budget)
+                        for s in matched]
+            lines.append(f"- **Primary contrast** rl − {best} (best baseline by mean unique valid failures), seeds "
+                         f"{matched}: unique valid failures per {budget:,} evaluations "
+                         f"{fmt(stats.bootstrap_mean(diff))}")
+            lines.append(f"- Secondary: rl − {best}, area under the discovery curve {fmt(stats.bootstrap_mean(diff_auc))}")
     lines.append("\nPer-seed values are shown above; with few seeds the bootstrap intervals are unstable.")
     return lines
 

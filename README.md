@@ -229,9 +229,10 @@ All 40 runs (4 methods × 10 seeds × 1,000 evaluations) ran on T1 against the f
 | Random | 24.4 | – | 5.6 % | 4.58 bits |
 | Bayesian optimisation | 13.0 | −11.4 [−15.9, −6.5] | 4.5 % | 2.81 bits |
 
-- **RQ1, efficiency.** The RL adversary finds the most distinct failures, but it starts slower: it learns from its own results.
-  - Against CMA-ES, the best baseline, it is behind at 250 evaluations, level at 500, and ahead at 1,000 by +13.4 unique failures [5.8, 21.7], in 9 of 10 seeds.
-  - **The preregistered primary contrast** (RL − CMA-ES on the area under the discovery curve, which rewards early finds) is **+1.48 [−2.64, 6.53]: inconclusive**. The +13.4 at 1,000 evaluations is a secondary measure.
+- **RQ1, efficiency.** The RL adversary finds the most distinct failures.
+  - **The preregistered primary contrast** compares it with the best baseline, CMA-ES, on unique valid failures per 1,000 evaluations: **+13.4 [5.8, 21.7]**, ahead in 9 of 10 seeds.
+  - It starts slower, because it learns from its own results: it is behind CMA-ES at 250 evaluations and level at 500.
+  - That is why the secondary measure, the area under the discovery curve, is **+1.48 [−2.64, 6.53]: inconclusive**. That measure rewards early finds.
 - **RQ2, validity.** Few failures are unavoidable for any method. The RL adversary proposes slightly more of them (8.3 %), despite its penalty for doing so.
 - **RQ3, diversity.** The RL adversary's failures spread over the most parameter cells. Bayesian optimisation finds many failures but keeps returning to the same few kinds.
 - **RQ4, generalisation.** Frozen after each search run, the RL generator was matched against random search on 300 scenes of held-out map seeds:

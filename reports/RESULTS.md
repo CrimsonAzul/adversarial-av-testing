@@ -50,7 +50,8 @@
 - rl − random, seeds [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]: unique cells 28.70 [23.60, 34.20]; AUC 9.64 [5.79, 14.02]
 - cmaes − random, seeds [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]: unique cells 15.30 [10.20, 20.00]; AUC 8.16 [5.08, 11.24]
 - bo − random, seeds [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]: unique cells -11.40 [-15.90, -6.50]; AUC -4.36 [-7.01, -1.40]
-- **Primary contrast** rl − cmaes (best baseline by mean AUC), seeds [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]: AUC 1.48 [-2.64, 6.53]
+- **Primary contrast** rl − cmaes (best baseline by mean unique valid failures), seeds [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]: unique valid failures per 1,000 evaluations 13.40 [5.80, 21.70]
+- Secondary: rl − cmaes, area under the discovery curve 1.48 [-2.64, 6.53]
 
 Per-seed values are shown above; with few seeds the bootstrap intervals are unstable.
 

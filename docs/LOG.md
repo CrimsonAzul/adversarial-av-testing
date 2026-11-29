@@ -3147,3 +3147,17 @@ RQ4 ran on the friend's laptop (`scripts.rq4 --workers 4`) and its `runs/rq4` wa
 - **Frozen RL − random:** **+14.8 [12.7, 16.9]** unique cells, bootstrap over matched seeds. The frozen generator is ahead in all 10 seeds. Its advantage holds on map seeds it never saw, and it is larger relative to random (×3.2) than in the search runs (×2.2 at 1,000 evaluations).
 - **Consistency check:** random's rate on held-out seeds (6.8 per 300) matches its rate in the search runs (24.4 per 1,000, i.e. 7.3 per 300).
 - **README:** the study badge and section now show the RQ1–RQ4 results, with the primary contrast stated as inconclusive and the 1,000-evaluation difference as secondary.
+
+## 2026-11-29 — correction: the RQ1 primary contrast is on unique valid failures, and RL wins it
+
+**The error.** DESIGN.md, written before any results (commit 978e093, 2026-10-31), defines RQ1's **primary metric as unique valid failures per 1,000 evaluations**, with the area under the discovery curve (AUC) as a secondary metric. `scripts/report.py`, from the same commit, labelled its RL − best-baseline AUC difference "Primary contrast", and chose the best baseline by mean AUC. The two log entries of 2026-11-29 above, and the README pushed today, repeated that label and called the primary contrast inconclusive. That was wrong.
+
+**The fix.** `report.search_tables` now computes the primary contrast as DESIGN.md defines it: unique valid failures within the budget, with the best baseline chosen by that measure. The AUC difference follows on a line marked secondary.
+- **Test:** `test_report_primary_contrast_is_unique_valid_failures_per_budget`. RL finds more unique failures but later, so the two measures disagree in sign. It fails on the old script (which printed "AUC -1.70" as primary) and passes now.
+
+**Corrected result** (report rebuilt):
+- **Primary:** RL − CMA-ES (best baseline by mean unique valid failures, 39.7) = **+13.4 [5.8, 21.7]** unique valid failures per 1,000 evaluations. RL is ahead in 9 of 10 seeds, so it wins the primary contrast.
+- **Secondary:** AUC, +1.48 [−2.64, 6.53], inconclusive. RL starts slower: it is behind at 250 evaluations (−3.0 [−5.8, −0.4]) and level at 500.
+- The README's RQ1 paragraph is corrected. The tables in the entries above are unchanged; only their reading of which contrast is primary was wrong.
+
+**Also found:** DESIGN.md says RQ3 is measured "as clusters in scenario-parameter space plus failure type, and as coverage of the parameter grid", with clustering rules fixed in `avtest/analysis.py` before results. That file does not exist. The report measures RQ3 by unique failure cells (cell plus failure type, `stats.failure_key`) and their entropy only; no clustering was implemented. This is for the author to resolve in the write-up.
