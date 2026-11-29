@@ -3090,3 +3090,31 @@ At the author's request ("okay so now is the adversary part").
   - A first rough timing on this PC: 40 evaluations of random search in 94 s including start-up, then 3–7 s per batch of 4.
   - The join was tested.
 - **Not started on the laptop.** Results come back by copying `runs/search`.
+
+## 2026-11-29 — the adversary study: 40 search runs done (RQ1–RQ3)
+
+The 40 runs ran on the friend's laptop and were copied back into `runs/search` (1.3 GB).
+- **Settings:** every run's config records the frozen SUT (sha256 3aadd71cdda8), tier T1, batch 4, budget 1,000 and dim 12, as preregistered. All 40 have done.json.
+- **Reproduction:** every SUT failure reproduced on replay.
+- **Time:** evaluation plus adversary time summed to 19.5 h. BO spent 25–55% of its time on its own computation.
+- **Report:** `scripts.report` wrote `reports/RESULTS.md`, `discovery.png/.pdf` and `search_runs.csv` from the logs. RQ4 is not run yet.
+
+**Per method, mean of 10 seeds** (unique valid failure cells by `stats.unique_failures`; per-seed values in RESULTS.md):
+
+| Method | Valid failures | Unique failure cells | AUC | Invalid share (RQ2) | Cell entropy, bits (RQ3) |
+|---|---|---|---|---|---|
+| RL adversary | 53.9 | **53.1** (39–68) | 22.06 | 8.3% | **5.70** |
+| CMA-ES | 40.9 | 39.7 (29–51) | 20.58 | 7.0% | 5.27 |
+| Random | 24.4 | 24.4 (19–32) | 12.42 | 5.6% | 4.58 |
+| BO | 64.9 | 13.0 (3–21) | 8.06 | 4.5% | 2.81 |
+
+**Differences, matched seeds, bootstrap over seeds:**
+- **Against random:** RL +28.7 unique cells [23.6, 34.2] (AUC +9.64 [5.79, 14.02]). CMA-ES +15.3 [10.2, 20.0] (AUC +8.16). BO −11.4 [−15.9, −6.5] (AUC −4.36).
+- **Primary contrast (preregistered in scripts/report.py):** RL − CMA-ES, the best baseline by mean AUC, on AUC: **+1.48 [−2.64, 6.53]**. That is inconclusive; RL is not shown to be better on the primary measure.
+- **Secondary, not preregistered:** RL − CMA-ES in unique cells.
+  - At 1,000 evaluations: **+13.4 [5.8, 21.7]**, RL ahead in 9 of 10 seeds.
+  - At 250: −3.0 [−5.8, −0.4]. At 500: −0.3 [−5.6, 6.6]. At 750: +3.4 [−3.1, 11.3].
+  - So the RL adversary starts slower than CMA-ES while it learns and pulls ahead after about 500 evaluations. The AUC averages over the whole run, so it rewards CMA-ES's early finds.
+- **BO** finds many valid failures (64.9) but in few cells. It keeps exploiting one region: the most failures but the fewest distinct ones, and the lowest entropy.
+
+**Still to do:** RQ4 (`scripts.rq4`: each frozen RL generator against random, 300 scenes each on held-out map seeds), then the report again. The README still says the study has not run.
