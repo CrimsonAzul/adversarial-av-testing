@@ -130,7 +130,7 @@ Ranges are bounded to plausible values, so no scene needs filtering afterwards (
 - 1,364,492 parameters. A value network of the same size is used only in training.
 
 **Controller.** The network never steers; this layer does, from its choices. It is the layer the imitation drivers d8–d13 drove through.
-- PD steering along the route, towards the lane the network chose.
+- PID steering along the route, towards the lane the network chose.
 - Emergency braking below 2.5 s to collision, and predictive braking for vehicles crossing its path within 3 s.
 - Lane-change guards. A change is replaced by "keep" when the target lane holds a stopped object nearer than its own lane's, or when moving over would meet a car alongside.
 - The side guard expects a change to take 1.5 s. The original 3 s let the driver change lanes into a car it was passing (corrected before qualification; [log](docs/LOG.md), 27 November).

@@ -65,7 +65,7 @@ The network sees each observation together with its change over the last 0.2 s (
 - A critic of the same size is used only in training.
 
 **Controller:** `tactical.GUARD_TIME_CONTROLLER`. It is the controller of the imitation planners d8–d13 (`YIELD_CONTROLLER` with `other_side`), with the side guard's lane-change time corrected.
-- PD steering along the route towards the chosen lane, scaled down above 40 km/h.
+- PID steering along the route towards the chosen lane, scaled down above 40 km/h.
 - Full braking when the time to collision is below 2.5 s or the gap below 1.5 m.
 - Full braking for a vehicle predicted to cross the ego's path within 3 s, and the escape forward when only accelerating avoids it.
 - Lane-change guards: a change is refused into a lane blocked by a stopped object nearer than the ego's own, or into a vehicle alongside. A command towards a side with no lane becomes a command to the other side.
