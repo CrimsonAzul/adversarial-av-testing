@@ -106,3 +106,24 @@ def test_report_primary_contrast_is_unique_valid_failures_per_budget(tmp_path):
     assert "rl − cmaes" in primary and "unique valid failures per 10 evaluations 1.00 [1.00, 1.00]" in primary
     secondary = next(line for line in lines if line.startswith("- Secondary"))
     assert "area under the discovery curve -1.70 [-1.70, -1.70]" in secondary
+
+
+def test_watch_driver_replays_a_runs_scenes_on_their_map_seeds(tmp_path):
+    """scripts.watch_driver --run: by default a run's valid failures, or the evaluations named by index, each on the
+    θ and map seed it was evaluated with."""
+    import json
+    from avtest import seeds
+    from scripts.watch_driver import run_scenes
+    rng = np.random.default_rng(0)
+    thetas = scenario.sample(rng, 3)
+    map_seeds = [int(seeds.draw(rng, "search")) for _ in range(3)]
+    (tmp_path / "config.json").write_text(json.dumps({"method": "rl", "seed": 101, "tier": "T1"}))
+    rows = [{"index": i, "theta": thetas[i].tolist(), "map_seed": map_seeds[i], "tier": "T1", "split": "search",
+             "outcome": "offroad" if i == 1 else "success", "valid_failure": i == 1} for i in range(3)]
+    (tmp_path / "evaluations.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    failures = list(run_scenes(tmp_path, None))
+    assert len(failures) == 1
+    assert failures[0][1].theta == tuple(thetas[1]) and failures[0][1].map_seed == map_seeds[1]
+    assert "eval 1" in failures[0][0]
+    chosen = list(run_scenes(tmp_path, [0, 2]))
+    assert [s.map_seed for _, s in chosen] == [map_seeds[0], map_seeds[2]]

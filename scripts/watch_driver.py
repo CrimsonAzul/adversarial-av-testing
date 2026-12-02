@@ -5,12 +5,15 @@
     .venv\\Scripts\\python.exe -m scripts.watch_driver --driver idm60 --tier T1      # a reference driver, to compare
     .venv\\Scripts\\python.exe -m scripts.watch_driver --model runs\\driver\\d9\\model_best_bc.zip --row 28 --set threshold=0.3
     .venv\\Scripts\\python.exe -m scripts.watch_driver --model runs\\driver\\d9\\model_best_bc.zip --row 28 --set threshold=0.3,aeb_ttc=2.5
+    .venv\\Scripts\\python.exe -m scripts.watch_driver --run runs\\search\\rl_s101               # the RL adversary's failures
+    .venv\\Scripts\\python.exe -m scripts.watch_driver --run runs\\search\\rl_s101 --eval 123,456
 
 Opens a window with a chase camera behind the ego car. By default scenes are drawn the way random testing
 draws them (uniform θ for the tier, random map seeds), so this is the distribution qualification tests, not
 hand-picked situations. --row replays scenes of the development panel instead (the 500 T1 scenes of the failed
 qualification attempt 1; rows as in docs/LOG.md and runs/diagnose), so a driver can be watched in the scene where
-it failed. --set changes the driver's controller settings (avtest.tactical.TacticalController), e.g. to watch
+it failed. --run replays the scenes an adversary proposed in a search run (or an RQ4 run), on the same map seeds:
+by default the run's valid failures, or the evaluations listed with --eval. --set changes the driver's controller settings (avtest.tactical.TacticalController), e.g. to watch
 a driver with or without the emergency-braking layer. --driver teacher60 is the 60 km/h imitation teacher
 driving through the same controller. The overlay shows the scene (map blocks, lanes, traffic, event), the AI's
 current decision (lane command and throttle/brake) and the tally so far. --speed 2 plays twice as fast, 0 as fast
@@ -68,6 +71,21 @@ def dev_scenes(rows: list[int]):
         yield f"dev row {i}", sc.decode(np.asarray(panel[i]["theta"]), seeds.check(panel[i]["map_seed"], "qual"), "T1")
 
 
+def run_scenes(folder: Path, evals: list[int] | None):
+    """Scenes of a search or RQ4 run (runs/search/<method>_s<seed>, runs/rq4/<arm>_s<seed>), on the map seeds they
+    were evaluated on: the evaluations ``evals`` by index, or by default the run's valid failures in order."""
+    config = json.loads((folder / "config.json").read_text())
+    rows = [json.loads(line) for line in (folder / "evaluations.jsonl").read_text().splitlines() if line.strip()]
+    picked = [rows[i] for i in evals] if evals else [r for r in rows if r["valid_failure"]]
+    if not picked:
+        raise SystemExit(f"{folder} has no valid failures; pass --eval with evaluation indices")
+    for r in picked:
+        split = r.get("split") or config.get("split", "search")
+        theta = np.asarray(r["theta"])
+        yield (f"{folder.name} eval {r['index']} (run: {r['outcome']})",
+               sc.decode(theta, seeds.check(r["map_seed"], split), r.get("tier", config["tier"])))
+
+
 def random_scenes(seed: int, count: int, tier: str):
     rng = np.random.default_rng([seed, 7])
     for k in range(1, count + 1):
@@ -83,6 +101,9 @@ def main() -> None:
     p.add_argument("--scenes", type=int, default=20)
     p.add_argument("--seed", type=int, default=0, help="which random scenes; the same seed shows the same scenes")
     p.add_argument("--row", help="development-panel rows to replay instead of random scenes, e.g. 102 or 28,134")
+    p.add_argument("--run", type=Path, help="a search or RQ4 run folder whose scenes to replay, e.g. "
+                                            "runs\\search\\rl_s101; by default its valid failures")
+    p.add_argument("--eval", help="with --run: evaluation indices to replay instead, e.g. 123 or 123,456")
     p.add_argument("--set", dest="settings", default="",
                    help="controller settings to change, e.g. threshold=0.3,aeb_ttc=2.5 or aeb_ttc=none")
     p.add_argument("--speed", type=float, default=1.0)
@@ -113,8 +134,12 @@ def main() -> None:
                        if hasattr(driver, "controller_settings") else "its own")
     sensors = sensor_config(driver.obs_size) if args.driver == "sut" else {}       # older drivers: their lidar
     env = AVTestEnv({**sensors, "use_render": not args.headless, "window_size": (1280, 800)})
-    scenes = (dev_scenes([int(r) for r in args.row.split(",")]) if args.row
-              else random_scenes(args.seed, args.scenes, args.tier))
+    if args.run:
+        scenes = run_scenes(args.run, [int(i) for i in args.eval.split(",")] if args.eval else None)
+    elif args.row:
+        scenes = dev_scenes([int(r) for r in args.row.split(",")])
+    else:
+        scenes = random_scenes(args.seed, args.scenes, args.tier)
     name = driver.name if args.driver != "sut" else f"AI ({args.model.parent.name}/{args.model.name})"
     print(f"{name}; controller: {controller_text}", flush=True)
     tally = Counter()
