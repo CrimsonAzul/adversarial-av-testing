@@ -14,6 +14,7 @@ SPLITS: dict[str, tuple[int, int]] = {
     "qual": (110_000, 120_000),       # SUT qualification panels (one fresh panel per attempt)
     "search": (120_000, 160_000),     # adversary search runs (RQ1-RQ3) and RL adversary training
     "heldout": (160_000, 200_000),    # frozen RL adversary vs random (RQ4)
+    "probe": (200_000, 210_000),      # confirming the driver's weak points (scripts.weak_points, LOG.md 2026-12-02)
 }
 
 

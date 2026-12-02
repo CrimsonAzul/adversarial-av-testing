@@ -3161,3 +3161,35 @@ RQ4 ran on the friend's laptop (`scripts.rq4 --workers 4`) and its `runs/rq4` wa
 - The README's RQ1 paragraph is corrected. The tables in the entries above are unchanged; only their reading of which contrast is primary was wrong.
 
 **Also found:** DESIGN.md says RQ3 is measured "as clusters in scenario-parameter space plus failure type, and as coverage of the parameter grid", with clustering rules fixed in `avtest/analysis.py` before results. That file does not exist. The report measures RQ3 by unique failure cells (cell plus failure type, `stats.failure_key`) and their entropy only; no clustering was implemented. This is for the author to resolve in the write-up.
+
+## 2026-12-02 — the driver's weak points: zones found in the logs, confirmation rule fixed before any new scene
+
+At the author's request ("Yes, build it"): a list of the frozen driver's weak points, deduced from many runs, then checked on new scenes.
+
+**Exploratory, after the study.** DESIGN.md's preregistered analyses do not include it. The zones below were found by searching the study's logs, so they are hypotheses until the confirmation run.
+
+**`scripts/weak_points.py find`:**
+- **Data:** the uniform scenes only, the random-search runs and RQ4's random arm: 13,000 scenes, 312 valid failures (2.40%). Their θ is uniform, so their failure rates are unbiased; the adversaries' scenes crowd where failures are.
+- **Features:** curves on the three blocks, lane width, traffic, lane count, event (braking lead, broken-down car in our lane or in another), event distance, trigger time, and for a braking lead its braking and relative speed. Continuous values in thirds of their range, as in the failure-cell grid.
+- **One zone per target:** any valid failure, collisions, off-road exits, stuck. A candidate is a combination of one or two feature values with at least 150 scenes and 8 target failures, in which every term earns its place: the zone's 95% Wilson lower bound is above the rate of the same zone without that term. Candidates are ranked by Wilson lower bound over the target's base rate; a zone sharing more than half its scenes with one already picked is skipped.
+- **How the rule was chosen:** a first version (up to three terms, no per-term check, any failure only) picked three variants of "3 curves + dense traffic" whose third term was noise: wide lanes did almost as badly as narrow ones. The per-term check and the per-target zones replaced it before any confirmation scene ran.
+
+**Zones** (reports/weak_points.json):
+
+| Zone | Target | Features | In the logs | Base rate |
+|---|---|---|---|---|
+| z1 | any failure | 3 curves + dense traffic | 8.3% (46/556), ×3.4 | 2.40% |
+| z2 | collision | braking lead as fast or faster than us + dense traffic | 3.8% (27/706), ×4.1 | 0.92% |
+| z3 | off-road | broken-down car in another lane + 3 lanes | 1.9% (41/2193), ×1.6 | 1.19% |
+| z4 | stuck | broken-down car in our lane + dense traffic | 3.1% (23/732), ×11.0 | 0.28% |
+
+Off-road exits are the least concentrated: no zone reaches twice their base rate.
+
+**Confirmation (`confirm`), fixed now:**
+- 300 new scenes per zone, θ drawn uniformly inside the zone, on distinct map seeds of a new split, "probe" (200,000 to 210,000, `avtest/seeds.py`), which no earlier run used. Evaluated as the search runs were (SUT, replay, references); logs in `runs/weak_points/z1..z4`.
+- **Rule:** a zone is confirmed if P(X ≥ its target failures | Binomial(300, the target's base rate)) < 0.05 / 4.
+- `sim.BASE_CONFIG`'s `num_scenarios` now covers the largest split (it stopped at the held-out split's end). rl_s101 evaluations 993 and 998 replayed with the same outcome, mean speed and duration after the change.
+
+**Check:** `confirm --check` (8 scenes per zone, `runs/weak_points_check`) ran in 57 s on the probe maps, and a second start resumed without new scenes. 115 tests pass, 4 of them new (`tests/test_weak_points.py`).
+
+**Run (not started):** `.venv\Scripts\python.exe -m scripts.weak_points confirm`, about 30 min on this PC for 1,200 scenes, resumable by running it again; then `scripts.weak_points report` writes `reports/WEAK_POINTS.md`.

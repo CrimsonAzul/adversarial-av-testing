@@ -1,0 +1,147 @@
+{
+  "alpha": 0.05,
+  "base": {
+    "any": {
+      "hits": 312,
+      "rate": 0.024,
+      "scenes": 13000
+    },
+    "collision": {
+      "hits": 120,
+      "rate": 0.009230769230769232,
+      "scenes": 13000
+    },
+    "offroad": {
+      "hits": 155,
+      "rate": 0.011923076923076923,
+      "scenes": 13000
+    },
+    "stuck": {
+      "hits": 37,
+      "rate": 0.0028461538461538463,
+      "scenes": 13000
+    }
+  },
+  "per_zone": 300,
+  "probe_panel_seed": 2026,
+  "rule": "zone confirmed if P(X >= target failures | Binomial(per_zone, target base rate)) < 0.05 / number of zones",
+  "sources": [
+    "runs/search/random_s*",
+    "runs/rq4/random_s*"
+  ],
+  "split": "probe",
+  "tier": "T1",
+  "zones": [
+    {
+      "hits": 46,
+      "lift": 3.447242206235012,
+      "lift_low": 2.6082757100164407,
+      "outcomes": {
+        "collision": 29,
+        "offroad": 12,
+        "stuck": 5
+      },
+      "rate": 0.08273381294964029,
+      "scenes": 556,
+      "target": "any",
+      "valid_failures": 46,
+      "wilson": [
+        0.06259861704039457,
+        0.10859531172398121
+      ],
+      "zone": [
+        [
+          "curves",
+          "3 virage(s) sur 3 tron\u00e7ons"
+        ],
+        [
+          "traffic",
+          "trafic dense"
+        ]
+      ]
+    },
+    {
+      "hits": 27,
+      "lift": 4.143059490084986,
+      "lift_low": 2.861567620114146,
+      "outcomes": {
+        "collision": 27,
+        "offroad": 17
+      },
+      "rate": 0.03824362606232295,
+      "scenes": 706,
+      "target": "collision",
+      "valid_failures": 44,
+      "wilson": [
+        0.026414470339515196,
+        0.05507056847012253
+      ],
+      "zone": [
+        [
+          "rel_speed",
+          "t\u00eate aussi rapide ou plus"
+        ],
+        [
+          "traffic",
+          "trafic dense"
+        ]
+      ]
+    },
+    {
+      "hits": 41,
+      "lift": 1.568039068590677,
+      "lift_low": 1.1583659179926187,
+      "outcomes": {
+        "collision": 28,
+        "offroad": 41,
+        "stuck": 7
+      },
+      "rate": 0.018695850433196534,
+      "scenes": 2193,
+      "target": "offroad",
+      "valid_failures": 76,
+      "wilson": [
+        0.013811285945296608,
+        0.025263658892450327
+      ],
+      "zone": [
+        [
+          "event",
+          "voiture en panne sur une autre voie"
+        ],
+        [
+          "lanes",
+          "3 voies"
+        ]
+      ]
+    },
+    {
+      "hits": 23,
+      "lift": 11.039728252843005,
+      "lift_low": 7.387907723048375,
+      "outcomes": {
+        "collision": 5,
+        "offroad": 4,
+        "stuck": 23
+      },
+      "rate": 0.031420765027322405,
+      "scenes": 732,
+      "target": "stuck",
+      "valid_failures": 32,
+      "wilson": [
+        0.02102712198098384,
+        0.04670684193642465
+      ],
+      "zone": [
+        [
+          "event",
+          "voiture en panne sur notre voie"
+        ],
+        [
+          "traffic",
+          "trafic dense"
+        ]
+      ]
+    }
+  ]
+}

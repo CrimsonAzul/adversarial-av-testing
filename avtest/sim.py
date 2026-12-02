@@ -92,7 +92,7 @@ OBJECT_RANGE_M, OBJECT_SPEED_MPS = 60.0, 30.0
 E2E_OBJ_OBS_DIM = E2E_OBS_DIM + OBJECT_LIST_DIM
 
 BASE_CONFIG = dict(
-    use_render=False, log_level=50, store_map=False, start_seed=0, num_scenarios=seeds.SPLITS["heldout"][1],
+    use_render=False, log_level=50, store_map=False, start_seed=0, num_scenarios=max(high for _, high in seeds.SPLITS.values()),
     map="SSS", traffic_density=0.0, accident_prob=0.0, random_traffic=False, random_lane_width=False,
     random_lane_num=False, horizon=HORIZON, crash_vehicle_done=True, crash_object_done=True,
     out_of_road_done=True, success_reward=SUCCESS_REWARD, out_of_road_penalty=FAILURE_PENALTY,
