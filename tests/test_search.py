@@ -127,3 +127,24 @@ def test_watch_driver_replays_a_runs_scenes_on_their_map_seeds(tmp_path):
     assert "eval 1" in failures[0][0]
     chosen = list(run_scenes(tmp_path, [0, 2]))
     assert [s.map_seed for _, s in chosen] == [map_seeds[0], map_seeds[2]]
+
+
+def test_watch_driver_adversary_draws_endless_scenes_from_a_frozen_generator_on_heldout_maps(tmp_path):
+    """scripts.watch_driver --adversary: a saved RL generator proposes new scenes without end (20 at a time), on
+    held-out map seeds; the same --seed gives the same scenes."""
+    import itertools
+    import json
+    from avtest import seeds
+    from avtest.adversaries.rl import RLAdversary
+    from scripts.watch_driver import adversary_scenes
+    generator = RLAdversary(scenario.DIM, 101, cell=lambda t: scenario.cell(t, "T1"))
+    generator.build(lambda thetas: [], budget=1000, used=0)
+    generator.save(tmp_path / "rl")
+    (tmp_path / "config.json").write_text(json.dumps({"method": "rl", "seed": 101, "tier": "T1"}))
+    first = list(itertools.islice(adversary_scenes(tmp_path, seed=0), 25))       # past one chunk of 20
+    assert len(first) == 25 and first[-1][0].endswith("scene 25")
+    low, high = seeds.SPLITS["heldout"]
+    assert all(low <= s.map_seed < high and s.tier == "T1" and 0 <= min(s.theta) <= max(s.theta) <= 1
+               for _, s in first)
+    again = list(adversary_scenes(tmp_path, seed=0, count=25))
+    assert [s.theta for _, s in again] == [s.theta for _, s in first]

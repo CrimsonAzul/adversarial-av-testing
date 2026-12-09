@@ -7,13 +7,16 @@
     .venv\\Scripts\\python.exe -m scripts.watch_driver --model runs\\driver\\d9\\model_best_bc.zip --row 28 --set threshold=0.3,aeb_ttc=2.5
     .venv\\Scripts\\python.exe -m scripts.watch_driver --run runs\\search\\rl_s101               # the RL adversary's failures
     .venv\\Scripts\\python.exe -m scripts.watch_driver --run runs\\search\\rl_s101 --eval 123,456
+    .venv\\Scripts\\python.exe -m scripts.watch_driver --adversary runs\\search\\rl_s101       # endless new scenes
 
 Opens a window with a chase camera behind the ego car. By default scenes are drawn the way random testing
 draws them (uniform θ for the tier, random map seeds), so this is the distribution qualification tests, not
 hand-picked situations. --row replays scenes of the development panel instead (the 500 T1 scenes of the failed
 qualification attempt 1; rows as in docs/LOG.md and runs/diagnose), so a driver can be watched in the scene where
 it failed. --run replays the scenes an adversary proposed in a search run (or an RQ4 run), on the same map seeds:
-by default the run's valid failures, or the evaluations listed with --eval. --set changes the driver's controller settings (avtest.tactical.TacticalController), e.g. to watch
+by default the run's valid failures, or the evaluations listed with --eval. --adversary loads the RL adversary of a
+search run, frozen as at the end of its run, and lets it generate new scenes without end on held-out maps (as in
+RQ4), until the window is closed. --set changes the driver's controller settings (avtest.tactical.TacticalController), e.g. to watch
 a driver with or without the emergency-braking layer. --driver teacher60 is the 60 km/h imitation teacher
 driving through the same controller. The overlay shows the scene (map blocks, lanes, traffic, event), the AI's
 current decision (lane command and throttle/brake) and the tally so far. --speed 2 plays twice as fast, 0 as fast
@@ -86,6 +89,27 @@ def run_scenes(folder: Path, evals: list[int] | None):
                sc.decode(theta, seeds.check(r["map_seed"], split), r.get("tier", config["tier"])))
 
 
+def adversary_scenes(folder: Path, seed: int, count: int | None = None):
+    """New scenes from the RL adversary of a search run (runs/search/rl_s<seed>), frozen as at the end of its run
+    (weights and history fixed, as in RQ4), on map seeds of the held-out split it never trained on. Endless unless
+    ``count`` is given."""
+    from avtest.adversaries.rl import RLAdversary
+    if not (folder / "rl" / "generator.zip").exists():
+        raise SystemExit(f"{folder} has no RL generator (rl/generator.zip); pass an rl_s<seed> search run")
+    config = json.loads((folder / "config.json").read_text())
+    tier = config["tier"]
+    generator = RLAdversary(sc.DIM, config["seed"], cell=lambda theta: sc.cell(theta, tier))
+    generator.load(folder / "rl", lambda thetas: [], 1)
+    rng = np.random.default_rng([seed, 11])
+    k = 0
+    while count is None or k < count:
+        for theta in generator.propose_frozen(20, rng_seed=int(rng.integers(2**31 - 1))):
+            k += 1
+            yield f"{folder.name} generator, scene {k}", sc.decode(theta, seeds.draw(rng, "heldout"), tier)
+            if count is not None and k >= count:
+                return
+
+
 def random_scenes(seed: int, count: int, tier: str):
     rng = np.random.default_rng([seed, 7])
     for k in range(1, count + 1):
@@ -98,12 +122,15 @@ def main() -> None:
     p.add_argument("--driver", default="sut",
                    choices=("sut", "teacher60", "idm", "idm_cautious", "expert", "idm60", "idm_cautious60"))
     p.add_argument("--tier", default="T1", choices=sorted(sc.TIERS))
-    p.add_argument("--scenes", type=int, default=20)
+    p.add_argument("--scenes", type=int, default=None,
+                   help="how many scenes (default: 20 random ones; with --adversary, no limit)")
     p.add_argument("--seed", type=int, default=0, help="which random scenes; the same seed shows the same scenes")
     p.add_argument("--row", help="development-panel rows to replay instead of random scenes, e.g. 102 or 28,134")
     p.add_argument("--run", type=Path, help="a search or RQ4 run folder whose scenes to replay, e.g. "
                                             "runs\\search\\rl_s101; by default its valid failures")
     p.add_argument("--eval", help="with --run: evaluation indices to replay instead, e.g. 123 or 123,456")
+    p.add_argument("--adversary", type=Path, help="an RL search run, e.g. runs\\search\\rl_s101: endless new scenes "
+                                                  "from its frozen adversary, on held-out maps")
     p.add_argument("--set", dest="settings", default="",
                    help="controller settings to change, e.g. threshold=0.3,aeb_ttc=2.5 or aeb_ttc=none")
     p.add_argument("--speed", type=float, default=1.0)
@@ -134,12 +161,14 @@ def main() -> None:
                        if hasattr(driver, "controller_settings") else "its own")
     sensors = sensor_config(driver.obs_size) if args.driver == "sut" else {}       # older drivers: their lidar
     env = AVTestEnv({**sensors, "use_render": not args.headless, "window_size": (1280, 800)})
-    if args.run:
+    if args.adversary:
+        scenes = adversary_scenes(args.adversary, args.seed, args.scenes)
+    elif args.run:
         scenes = run_scenes(args.run, [int(i) for i in args.eval.split(",")] if args.eval else None)
     elif args.row:
         scenes = dev_scenes([int(r) for r in args.row.split(",")])
     else:
-        scenes = random_scenes(args.seed, args.scenes, args.tier)
+        scenes = random_scenes(args.seed, args.scenes or 20, args.tier)
     name = driver.name if args.driver != "sut" else f"AI ({args.model.parent.name}/{args.model.name})"
     print(f"{name}; controller: {controller_text}", flush=True)
     tally = Counter()
