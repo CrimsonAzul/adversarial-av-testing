@@ -3193,3 +3193,22 @@ Off-road exits are the least concentrated: no zone reaches twice their base rate
 **Check:** `confirm --check` (8 scenes per zone, `runs/weak_points_check`) ran in 57 s on the probe maps, and a second start resumed without new scenes. 115 tests pass, 4 of them new (`tests/test_weak_points.py`).
 
 **Run (not started):** `.venv\Scripts\python.exe -m scripts.weak_points confirm`, about 30 min on this PC for 1,200 scenes, resumable by running it again; then `scripts.weak_points report` writes `reports/WEAK_POINTS.md`.
+
+## 2026-12-22 — weak points: two of the four zones confirmed on new scenes
+
+At the author's request ("do the weakpoints"). `scripts.weak_points confirm` ran the 1,200 scenes on this PC in about 35 min, with the zones and the rule committed on 2026-12-02 (0f74fee) and not changed since. 300 scenes per zone on the "probe" maps, the frozen SUT (3aadd71cdda8).
+
+| Zone | Target | Features | In the logs | On 300 new scenes [95% Wilson] | Base rate | p (one-sided) | Verdict (p < 0.0125) |
+|---|---|---|---|---|---|---|---|
+| z1 | any failure | 3 curves + dense traffic | 8.3% | **8.3%** (25) [5.7, 12.0] | 2.40% | 1.1e-07 | **confirmed**, ×3.5 |
+| z2 | collision | braking lead as fast or faster than us + dense traffic | 3.8% | 1.7% (5) [0.7, 3.8] | 0.92% | 0.15 | not confirmed |
+| z3 | off-road | broken-down car in another lane + 3 lanes | 1.9% | 2.0% (6) [0.9, 4.3] | 1.19% | 0.15 | not confirmed |
+| z4 | stuck | broken-down car in our lane + dense traffic | 3.1% | **1.7%** (5) [0.7, 3.8] | 0.28% | 0.0018 | **confirmed**, ×5.9 |
+
+- **z1** held exactly its rate in the logs. Its 25 failures: 11 collisions, 10 off-road, 4 stuck.
+- **z4** is confirmed, at about half its rate in the logs (×5.9 against ×11.0), as expected of a zone picked for its high rate. It rests on 5 stuck episodes, so its size is uncertain.
+- **z2 and z3 are not confirmed**, which does not show they are false: with 300 scenes the test could miss an effect as small as z3's (×1.6 in the logs).
+- **Not tested by the rule, noted only:** z2 and z4 also fail more often than average whatever the kind of failure (16 of 300 each, 5.3% against 2.40%). Dense traffic is common to z1, z2 and z4.
+- Every SUT failure reproduced on replay; 3 of 71 were unavoidable and are not counted.
+
+`reports/WEAK_POINTS.md` holds the French list.

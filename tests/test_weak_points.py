@@ -54,3 +54,7 @@ def test_binomial_tail():
     assert abs(wp.binomial_tail(0, 10, 0.3) - 1.0) < 1e-12
     assert abs(wp.binomial_tail(10, 10, 0.5) - 0.5 ** 10) < 1e-12
     assert wp.binomial_tail(30, 300, 0.024) < 0.0125 < wp.binomial_tail(12, 300, 0.024)
+
+
+def test_pvalue_is_written_the_french_way():
+    assert wp.pvalue(0.1468) == "0,15" and wp.pvalue(0.0018) == "0,0018" and wp.pvalue(1.1e-7) == "1,1·10⁻⁷"

@@ -253,7 +253,7 @@ cd adversarial-av-testing
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
-.\.venv\Scripts\python.exe -m pytest -q          # 109 tests, including real-simulator replay tests
+.\.venv\Scripts\python.exe -m pytest -q          # 117 tests, including real-simulator replay tests
 ```
 
 **Pipeline commands:**
@@ -304,7 +304,7 @@ avtest/
 └── progress.py      validation panel, showcase recordings, progress charts
 scripts/             train_rl · qualify · run_search · rq4 · report · evaluate_controller · pretrain_bc ·
                      watch_driver · inspect_scenario · calibrate_references · train_driver · finetune_rl
-tests/               109 tests: seeds, scenario decoding, severity and statistics; real-simulator episodes
+tests/               117 tests: seeds, scenario decoding, severity and statistics; real-simulator episodes
                      and replays; the controller; the drivers' networks, rewards and training;
                      search ledgers, pause and resume
 docs/                design, scenario space, runbook, decision log, qualification record

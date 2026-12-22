@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 from itertools import combinations
+import sys
 
 import numpy as np
 
@@ -221,6 +222,14 @@ def of(kind: str) -> str:
     return f"d'{kind}" if kind[0] in "aeéiou" else f"de {kind}"
 
 
+def pvalue(p: float) -> str:
+    """A p-value the French way: 0,15 or 1,1·10⁻⁷."""
+    if p >= 0.001:
+        return f"{p:.2g}".replace(".", ",")
+    mantissa, exponent = f"{p:.1e}".split("e")
+    return mantissa.replace(".", ",") + "·10" + str(int(exponent)).translate(str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+
+
 def cmd_report(args) -> None:
     plan = read_json(ZONE_FILE)
     zones, alpha = plan["zones"], plan["alpha"] / len(plan["zones"])
@@ -248,11 +257,12 @@ def cmd_report(args) -> None:
             done = (folder / "done.json").exists()
             verdict = ("confirmé" if p < alpha else "non confirmé") if done else f"en cours, {n} scènes"
             line += (f". Sur {n} scènes nouvelles : {pct(k / n)} [{pct(low)} ; {pct(high)}], soit {num(k / n / base)} "
-                     f"fois le taux de référence, p = {p:.2g} : **{verdict}**.")
+                     f"fois le taux de référence, p = {pvalue(p)} : **{verdict}**.")
         else:
             line += ". Pas encore vérifié sur des scènes nouvelles."
         lines.append(line)
     (ROOT / "reports/WEAK_POINTS.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    sys.stdout.reconfigure(errors="replace")              # Windows consoles lack some characters
     print("\n".join(lines))
 
 
